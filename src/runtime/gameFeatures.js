@@ -4,6 +4,7 @@ import {
   idleDiplomacyChancePerMinute as chancePerMinute,
   isFeatureEnabled,
   playerFocusOf,
+  playStyleOf,
   resolveFeatures,
   transportMediaOf,
   warsOf,
@@ -62,6 +63,10 @@ export const getActiveWorldDirection = () => worldDirectionOf(activeFeatures);
 // How much of a time skip belongs to the player (src/Game/AI/playerFocus.js):
 // the scenario's default under this game's own choice. Always a level.
 export const getActivePlayerFocus = () => playerFocusOf(activeFeatures);
+
+// How the world is told to the player (src/Game/AI/playStyle.js): the scenario's
+// default under this game's own choice. "classic" or "domestic".
+export const getActivePlayStyle = () => playStyleOf(activeFeatures);
 
 // What of its wars this game fights itself: { battlefields, air, navies } (the Wars feature).
 export const activeWars = () => warsOf(activeFeatures);

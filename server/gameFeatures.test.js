@@ -12,12 +12,14 @@ import {
   withFeatureOverride,
   worldDirectionOf,
   normalizeScriptedEvents,
+  playStyleOf,
 } from "./gameFeatures.js";
 
 // A feature this file is not about, at its defaults: a complete configuration
 // carries every feature, so the exact-object checks below spread it in.
 const worldDirection = featureDefaults().worldDirection;
 const playerFocus = featureDefaults().playerFocus;
+const playStyle = featureDefaults().playStyle;
 const groups = featureDefaults().groups;
 const fronts = featureDefaults().fronts;
 const pregameHistory = featureDefaults().pregameHistory;
@@ -49,6 +51,7 @@ test("a scenario's configuration is made complete, with malformed values replace
     pregameHistory,
     worldDirection,
     playerFocus,
+    playStyle,
   });
   // The boolean shorthand and clamping to the setting's range.
   assert.deepEqual(normalizeFeatureSettings({ espionage: false, idleDiplomacy: { averageMinutes: 100000 } }), {
@@ -60,6 +63,7 @@ test("a scenario's configuration is made complete, with malformed values replace
     pregameHistory,
     worldDirection,
     playerFocus,
+    playStyle,
   });
   assert.deepEqual(normalizeFeatureSettings("garbage"), featureDefaults());
 });
@@ -295,6 +299,29 @@ test("Player focus: the scenario sets the default level and a game chooses its o
   assert.equal(playerFocusOf(resolveFeatures({ playerFocus: { enabled: false, level: "focused" } }, null)), "focused");
   assert.deepEqual(normalizeFeatureOverrides({ playerFocus: { enabled: false, level: "focused" } }), { playerFocus: { level: "focused" } });
   assert.equal(featureDefaults().playerFocus.enabled, true);
+});
+
+test("Play style: Classic unless a game or its scenario chooses Domestic", () => {
+  assert.equal(playStyleOf(undefined), "classic");
+  assert.equal(playStyleOf({}), "classic", "a game saved before play style existed plays Classic");
+  assert.equal(playStyleOf(featureDefaults()), "classic");
+  assert.equal(playStyleOf({ playStyle: { level: "nonsense" } }), "classic");
+  assert.equal(playStyleOf({ playStyle: { level: "domestic" } }), "domestic");
+
+  const scenario = { playStyle: { level: "domestic" } };
+  assert.equal(playStyleOf(resolveFeatures(scenario, null)), "domestic", "a new game starts where the scenario says");
+  assert.equal(playStyleOf(resolveFeatures(scenario, { playStyle: { level: "classic" } })), "classic", "the player's own choice wins");
+  assert.deepEqual(normalizeFeatureOverrides({ playStyle: { level: "domestic" } }), { playStyle: { level: "domestic" } });
+  assert.deepEqual(normalizeFeatureOverrides({ playStyle: { level: "nonsense" } }), {});
+  assert.equal(featureDefaults().playStyle.enabled, true, "the feature has no on/off");
+  assert.equal(playStyleOf(resolveFeatures({ playStyle: { enabled: false, level: "domestic" } }, null)), "domestic");
+});
+
+test("Domestic play stops the unprompted notes between turns; Classic keeps them", () => {
+  const idle = { enabled: true, averageMinutes: 8 };
+  assert.equal(idleDiplomacyChancePerMinute({ idleDiplomacy: idle }), 1 / 8);
+  assert.equal(idleDiplomacyChancePerMinute({ idleDiplomacy: idle, playStyle: { level: "classic" } }), 1 / 8);
+  assert.equal(idleDiplomacyChancePerMinute({ idleDiplomacy: idle, playStyle: { level: "domestic" } }), 0);
 });
 
 test("Changing one feature's override keeps the game's other overrides", () => {

@@ -54,6 +54,23 @@ import { RELEASES } from "./notesReleases.js";
 // make UPDATES, newest first by date.
 const NEW_UPDATES = [
   {
+    // Play style (AI/playStyle.js, Settings → AI), folded world events (GameUI/time.jsx) and
+    // Rostra written when it is opened (GameUI/rostraRefresh.jsx), so a time skip is shorter.
+    id: "2026-12-play-style",
+    kind: "minor",
+    date: "2026-12-09",
+    banners: [
+      {
+        title: "Play your own country, and a quicker skip",
+        items: [
+          "New Play style setting for each game, under Settings → AI. Classic is the world written in full, as before. Domestic tells your own country in full and the rest of the world in a few lines, with fewer events and no unprompted notes from other powers between skips.",
+          "In Domestic play the Events panel folds minor news from far away to one line. Press Read more to open it.",
+          "Rostra now writes its posts when you open it, not during every time skip, so skips finish sooner. A dot on its button says there is news to write.",
+        ],
+      },
+    ],
+  },
+  {
     // Relief and rivers over a painted scenario map (Map/ReliefLayers.jsx, scripts/relief/),
     // and a painted map no longer breaks into squares when zoomed in (Map/World.jsx).
     id: "2026-11-relief-and-rivers",

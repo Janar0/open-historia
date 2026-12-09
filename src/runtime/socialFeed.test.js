@@ -20,7 +20,10 @@ import {
   postEngagement,
   promptPosts,
   readSkipPosts,
+  rostraNeedsUpdate,
   rostraRefreshRules,
+  rostraSince,
+  rostraUpdateRules,
   socialFeedPromptBlock,
   socialFeedView,
   wantsEverydayPost,
@@ -259,4 +262,61 @@ test("Refresh asks for a feed's worth of posts by public figures, never in the p
 test("in a shared game every player's leader is the player's own to write", () => {
   const block = socialFeedPromptBlock({ feed: [], players: ["French Republic", "Kingdom of Spain"], round: 2 });
   assert.match(block, /Never write a post as the leader of French Republic, Kingdom of Spain, or as anyone who speaks for their governments/);
+});
+
+test("without the instructions to write posts, the block carries only what the player said and asked", () => {
+  const mine = post("p81", { kind: "player", by: "French Republic", round: 6, text: "France will not recognise it.", date: "2026-03-31" });
+  const others = [post("p1", { round: 5 }), post("p2", { round: 6, text: "A voice of the world." })];
+  const block = socialFeedPromptBlock({ feed: [...others, mine], players: ["French Republic"], round: 6, writePosts: false });
+  assert.match(block, /^\[Social Media\]/);
+  assert.match(block, /p81 \|.*\[posted by the player, since the last time skip\]: "France will not recognise it\."/);
+  assert.match(block, /Posts by the leader of French Republic are the player's own words/);
+  assert.equal(block.includes("A voice of the world."), false, "the world's posts are not the turn's business");
+  assert.equal(/Write socialPosts/.test(block), false);
+  assert.equal(/Never write a post as the leader/.test(block), false);
+  assert.ok(block.length < 1600, `${block.length} chars`);
+});
+
+test("an open poll is still answered by the skip, and still shown when the block carries nothing else", () => {
+  const poll = post("p9", {
+    kind: "player", by: "French Republic", round: 6, text: "Should we mobilise?",
+    poll: { choices: ["Yes", "No"], results: null },
+  });
+  const block = socialFeedPromptBlock({ feed: [poll], players: ["French Republic"], round: 6, writePosts: false });
+  assert.match(block, /p9 \|/);
+  assert.match(block, /Write pollResults: the player's open poll \(p9\)/);
+  assert.equal(/Write socialPosts/.test(block), false);
+});
+
+test("with nothing of the player's to carry, the block is not written at all", () => {
+  assert.equal(socialFeedPromptBlock({ feed: [post("p1", { round: 6 })], players: ["French Republic"], round: 6, writePosts: false }), "");
+  assert.equal(socialFeedPromptBlock({ feed: [], players: ["French Republic"], round: 1, writePosts: false }), "");
+  // A post of the player's from an older round is no news to the turn.
+  const old = post("p3", { kind: "player", by: "French Republic", round: 2, text: "Long ago." });
+  assert.equal(socialFeedPromptBlock({ feed: [old], players: ["French Republic"], round: 6, writePosts: false }), "");
+});
+
+test("Rostra needs writing when the world has moved on since a person of the world last posted", () => {
+  assert.equal(rostraNeedsUpdate([], 0), true, "an empty feed is written when it is first opened");
+  assert.equal(rostraNeedsUpdate([post("p1", { round: 4 })], 4), false);
+  assert.equal(rostraNeedsUpdate([post("p1", { round: 4 })], 5), true);
+  // The player's own post is not the world's: it does not stand in for what the others wrote.
+  const mine = post("p2", { kind: "player", by: "French Republic", round: 5 });
+  assert.equal(rostraNeedsUpdate([post("p1", { round: 4 }), mine], 5), true);
+  assert.equal(rostraNeedsUpdate([post("p1", { round: 5 }), mine], 5), false);
+  assert.equal(rostraNeedsUpdate("garbage", 3), true);
+});
+
+test("the update goes from the date of the last post of the world, and says what it is to cover", () => {
+  assert.equal(rostraSince([]), "");
+  const feed = [post("p1", { date: "2026-02-10", round: 2 }), post("p2", { date: "2026-03-30", round: 3 }), post("p3", { kind: "player", by: "X", date: "2026-05-01", round: 4 })];
+  assert.equal(rostraSince(feed), "2026-03-30", "the player's later post does not move it");
+  const rules = rostraUpdateRules({ players: ["French Republic"], date: "2026-05-01", since: "2026-03-30" });
+  assert.match(rules, new RegExp(`Write ${ROSTRA_REFRESH_POSTS} posts`));
+  assert.match(rules, /since 2026-03-30/);
+  assert.match(rules, /dated from 2026-03-30 to 2026-05-01/);
+  assert.match(rules, /answers to the player's posts/i);
+  assert.match(rules, /Never write a post as the leader of French Republic, or as anyone who speaks for its government/);
+  // No earlier post: it reads as the first posts of the game.
+  assert.equal(rostraUpdateRules({ players: ["X"], date: "2026-05-01", since: "" }), rostraRefreshRules({ players: ["X"], date: "2026-05-01" }));
 });

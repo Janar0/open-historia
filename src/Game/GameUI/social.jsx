@@ -46,6 +46,7 @@ import {
   pollWinner,
   postEngagement,
   postsAfter,
+  rostraNeedsUpdate,
   socialFeedView,
   withPlayerPost,
 } from "../../runtime/socialFeed.js";
@@ -57,7 +58,7 @@ import { buildPolityIdentityIndex } from "../../runtime/polityIdentity.js";
 import { getWorldStateSnapshot } from "../Map/useWorldState.js";
 import RostraSearch from "./rostraSearch.jsx";
 import { onRostraPlace, takeRostraPlace } from "./rostraOpen.js";
-import EmptyFeedRefresh from "./rostraRefresh.jsx";
+import EmptyFeedRefresh, { useRostraOnOpen } from "./rostraRefresh.jsx";
 
 // Rostra's own colours: the game's grey, and the accent for what is the
 // player's and what can be pressed.
@@ -530,6 +531,9 @@ const SocialPanel = ({ isOpen, onClose, onSeen }) => {
     [feed, country, leader, game.round],
   );
   const canPost = Boolean(country) && !turnRunning;
+  // The world's posts are written when Rostra is opened (rostraRefresh.jsx), no
+  // longer by the time skip: once for each round, and only between skips.
+  const { busy: writing, error: writeError, retry: writeAgain } = useRostraOnOpen({ isOpen, feed, round: game.round, gameKey: activeGameId(), turnRunning });
   const length = Array.from(draft.trim()).length;
   const tooLong = length > SOCIAL_POST_MAX_CHARS;
   const typedChoices = (choices ?? []).map((choice) => choice.trim()).filter(Boolean);
@@ -825,6 +829,22 @@ const SocialPanel = ({ isOpen, onClose, onSeen }) => {
             </div>
           )}
 
+          {writing && posts.length > 0 && tab !== "search" && (
+            <div role="status" style={{ borderBottom: `1px solid ${LINE}`, color: INK_SOFT, fontSize: "0.74rem", padding: "0.6rem 1rem" }}>
+              Writing the day's posts…
+            </div>
+          )}
+          {writeError && !writing && tab !== "search" && (
+            <div role="alert" data-no-translate style={{ alignItems: "center", borderBottom: `1px solid ${LINE}`, color: "rgba(253,186,116,0.95)", display: "flex", flexWrap: "wrap", fontSize: "0.72rem", gap: "0.5rem", lineHeight: 1.4, padding: "0.6rem 1rem" }}>
+              <span style={{ flex: "1 1 12rem", overflowWrap: "anywhere" }}>{writeError}</span>
+              {posts.length > 0 && (
+                <button type="button" className="oh-tap-row" onClick={() => void writeAgain()} disabled={!canPost} style={{ background: "none", border: `1px solid ${LINE}`, borderRadius: "999px", color: INK, cursor: canPost ? "pointer" : "default", font: "inherit", padding: "0.2rem 0.7rem" }}>
+                  Refresh
+                </button>
+              )}
+            </div>
+          )}
+
           {tab === "search" ? (
             <RostraSearch
               shown={isOpen}
@@ -845,7 +865,7 @@ const SocialPanel = ({ isOpen, onClose, onSeen }) => {
               )}
             />
           ) : posts.length === 0 && tab === "all" ? (
-            <EmptyFeedRefresh canPost={canPost} />
+            <EmptyFeedRefresh canPost={canPost} writing={writing} />
           ) : posts.length === 0 ? (
             <p style={{ color: INK_FAINT, fontSize: "0.78rem", fontStyle: "italic", lineHeight: 1.5, margin: 0, padding: "1.2rem 1.1rem" }}>
               {EMPTY_TEXTS[tab]}
@@ -952,6 +972,7 @@ const activeGameId = () => {
 const Social = ({ hovered, isOpen, onToggle, setHovered }) => {
   const [hasOpened, setHasOpened] = useState(false);
   const feed = useRuntimeState("world", selectFeed);
+  const round = useRuntimeState("game", selectGame).round;
   // Read from storage in an effect, never while rendering: the compiler would
   // keep the first render's answer.
   const [seen, setSeen] = useState(0);
@@ -978,6 +999,9 @@ const Social = ({ hovered, isOpen, onToggle, setHovered }) => {
   }, [gameId]);
 
   const unseen = isOpen ? 0 : postsAfter(feed, seen);
+  // The world's posts are written when Rostra is opened, so after a time skip
+  // there is nothing to count yet: a dot says there is news to write.
+  const stale = !isOpen && unseen === 0 && rostraNeedsUpdate(feed, round);
 
   return (
     <>
@@ -985,7 +1009,7 @@ const Social = ({ hovered, isOpen, onToggle, setHovered }) => {
       <button
         type="button"
         title="Rostra"
-        aria-label={unseen > 0 ? `Rostra, ${unseen} new post${unseen === 1 ? "" : "s"}` : "Rostra"}
+        aria-label={unseen > 0 ? `Rostra, ${unseen} new post${unseen === 1 ? "" : "s"}` : stale ? "Rostra, new posts to write" : "Rostra"}
         style={{
           alignItems: "center",
           background: isOpen
@@ -1014,6 +1038,9 @@ const Social = ({ hovered, isOpen, onToggle, setHovered }) => {
       >
         <span style={{ display: "inline-flex", position: "relative" }}>
           <RostraDockIcon />
+          {stale && (
+            <span aria-hidden="true" style={{ background: ACCENT, border: "1px solid rgba(255,255,255,0.35)", borderRadius: "999px", boxShadow: "0 1px 4px rgba(0,0,0,0.5)", height: "0.6rem", position: "absolute", right: "-0.25rem", top: "-0.25rem", width: "0.6rem" }} />
+          )}
           {unseen > 0 && (
             <span data-no-translate style={{ alignItems: "center", background: ACCENT, border: "1px solid rgba(255,255,255,0.35)", borderRadius: "999px", boxShadow: "0 1px 4px rgba(0,0,0,0.5)", color: "#06171d", display: "flex", fontSize: "0.62rem", fontWeight: 800, height: "1.05rem", justifyContent: "center", lineHeight: 1, minWidth: "1.05rem", padding: "0 0.2rem", position: "absolute", right: "-0.8rem", top: "-0.55rem" }}>
               {unseen > 9 ? "9+" : unseen}

@@ -69,5 +69,6 @@ test("the advisor's and the leaders' prompts are sent with the prefix they were 
 test("the skip's function is the same from turn to turn", () => {
   assert.match(gameplay, /wanted: \{ board: true, agentReports: dueAgentJobs\.length > 0, history: true \},/);
   assert.match(gameplay, /foldJumpTool\(tool, riders\)/);
-  assert.match(gameplay, /withSocialPosts\(advisedTool, isActiveFeatureEnabled\("socialMedia"\), \{ polls: true \}\)/);
+  // Constant options: never posts, always the poll's answer, so it does not change with the feed.
+  assert.match(gameplay, /withSocialPosts\(advisedTool, isActiveFeatureEnabled\("socialMedia"\), \{ polls: true, posts: false \}\)/);
 });

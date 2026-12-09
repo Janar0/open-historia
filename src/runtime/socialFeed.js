@@ -531,18 +531,61 @@ const pollLine = (poll) => {
 // about the world as it stands. `date` the game's day.
 // i18n-ignore: the model's instructions, never shown.
 export const ROSTRA_REFRESH_POSTS = "8 to 12";
+// The rules both writes share: the people, the form of a post, and whose
+// voice is never the model's. `opening` is the first line, which says how many
+// posts and about what; `answers` the line that asks for answers to the
+// player's posts, where the feed holds some.
 // i18n-ignore: the model's instructions, never shown.
-export const rostraRefreshRules = ({ players = [], date = "" } = {}) => {
+const rostraRules = ({ players = [], opening, answers = [] } = {}) => {
   const people = list(players).map(clean).filter(Boolean);
   const playerNames = people.length ? people.join(", ") : "the player's polity";
   return [
-    `Write ${ROSTRA_REFRESH_POSTS} posts, dated ${date || "today"} or the few days before it, oldest first, about the world as it stands and what has happened lately.`,
+    opening,
     "  • The people who make the news: heads of state and government, ministers, generals, party leaders, journalists, analysts, chief executives, activists. Each writes in their own voice, under their real name where history gives one.",
+    ...answers,
     "  • Quote one another where someone would: a rival answering a rival, a journalist picking a statement apart (quote: \"#2\" for the 2nd post of your own list).",
     "  • Exactly one post about nothing in world affairs: a celebrity, a sports star or an ordinary person talking about everyday things (offTopic: true).",
-    `Each post: author (a person's full name, never a country, a government or a people), role (their office or what they do), country (the exact map name of the polity they belong to, or empty), date (YYYY-MM-DD), text (at most ${SOCIAL_POST_MAX_CHARS} characters, written as that person would post it), quote (empty, or "#n" for an earlier post of your list).`,
+    `Each post: author (a person's full name, never a country, a government or a people), role (their office or what they do), country (the exact map name of the polity they belong to, or empty), date (YYYY-MM-DD), text (at most ${SOCIAL_POST_MAX_CHARS} characters, written as that person would post it), quote (empty, or "#n" for an earlier post of your list${answers.length ? ", or the id of a post already on Rostra" : ""}).`,
     `Never write a post as the leader of ${playerNames}, or as anyone who speaks for ${people.length > 1 ? "their governments" : "its government"}: those posts are the player's to write. Their opposition, press and people may post.`,
   ].join("\n");
+};
+
+// i18n-ignore: the model's instructions, never shown.
+export const rostraRefreshRules = ({ players = [], date = "" } = {}) => rostraRules({
+  players,
+  opening: `Write ${ROSTRA_REFRESH_POSTS} posts, dated ${date || "today"} or the few days before it, oldest first, about the world as it stands and what has happened lately.`,
+});
+
+// The newest day a person of the world posted on: where the next write begins.
+// The player's own posts do not count, as they are never the world's answer.
+// "" when nobody has.
+export const rostraSince = (feed) => normalizeSocialFeed(feed)
+  .filter((post) => post.kind !== "player" && isGameDate(post.date))
+  .reduce((latest, post) => (!latest || compareGameDates(latest, post.date) < 0 ? post.date : latest), "");
+
+// Whether Rostra is to be written when it is opened: nobody of the world has
+// posted since before this round. The skip writes no posts of its own (it
+// answers the public's votes only), so this is true after every skip until the
+// player looks, and false at once after a write, so that opening again is free.
+export const rostraNeedsUpdate = (feed, round) => {
+  const world = normalizeSocialFeed(feed).filter((post) => post.kind !== "player");
+  if (!world.length) return true;
+  return Math.max(...world.map((post) => Number(post.round) || 0)) < (Number(round) || 0);
+};
+
+// What the write on opening asks for: the posts since the last of the world's,
+// with answers to what the player posted. With nothing posted before, the first
+// posts of the game (rostraRefreshRules). `date` the game's day; `since` where
+// rostraSince says the last write ended.
+// i18n-ignore: the model's instructions, never shown.
+export const rostraUpdateRules = ({ players = [], date = "", since = "" } = {}) => {
+  const from = clean(since);
+  if (!from) return rostraRefreshRules({ players, date });
+  return rostraRules({
+    players,
+    opening: `Write ${ROSTRA_REFRESH_POSTS} posts about what has happened since ${from} and where the world stands now, dated from ${from} to ${date || "today"}, oldest first. Do not repeat what the posts already on Rostra (below) say.`,
+    answers: ["  • Answers to the player's posts since then, where the list below has any: the people they concern quote them and say what they make of them. Most of the player's posts get at least one answer."],
+  });
 };
 
 // What was said on Rostra in one country and about it, for a Search feed's
@@ -585,15 +628,10 @@ export const promptPosts = (feed, { round = 0 } = {}) => {
   return [...picked.values()];
 };
 
-// The [Social Media] block of a time skip's prompt: what was posted, as public
-// statements that can move events, and what the skip is to write in its
-// socialPosts field. `players` the polities people play (their leaders' posts
-// are theirs alone to write); `round` the round being simulated.
-// i18n-ignore: the model's instructions, never shown.
-export const socialFeedPromptBlock = ({ feed = [], players = [], round = 0 } = {}) => {
-  const people = list(players).map(clean).filter(Boolean);
-  const playerNames = people.length ? people.join(", ") : "the player's polity";
-  const posts = normalizeSocialFeed(feed);
+// The posts a prompt shows, as lines oldest first: promptPosts' choice, kept
+// while they fit in SOCIAL_PROMPT_CHARS, and every open poll whatever else was
+// left out (a skip is to answer it).
+const promptLines = (posts, round) => {
   const kept = [];
   let used = 0;
   for (const post of promptPosts(posts, { round })) {
@@ -603,13 +641,56 @@ export const socialFeedPromptBlock = ({ feed = [], players = [], round = 0 } = {
     kept.push({ post, line });
   }
   const lines = kept.sort((a, b) => postNumber(a.post.id) - postNumber(b.post.id)).map((entry) => entry.line);
-  const everyday = wantsEverydayPost(posts, round);
-  // An open poll is always shown, whatever else the block had room for: the
-  // skip is to answer it.
-  const polls = openPolls(posts);
-  for (const post of polls) {
+  for (const post of openPolls(posts)) {
     if (!kept.some((entry) => entry.post.id === post.id)) lines.push(describePost(post, posts, round));
   }
+  return lines;
+};
+
+// What Rostra already holds, for the write on opening: the lines the skip would
+// have been shown. "" for an empty feed.
+export const rostraFeedLines = (feed, { round = 0 } = {}) => promptLines(normalizeSocialFeed(feed), round).join("\n");
+
+// What the skip is to do about the public's vote on the player's open polls.
+// i18n-ignore: the model's instructions, never shown.
+const pollInstructions = (polls) => [
+  `Write pollResults: the player's open ${polls.length === 1 ? "poll" : "polls"} (${polls.map((post) => post.id).join(", ")}), as the public of the leader's country voted on ${polls.length === 1 ? "it" : "them"} during this period. For each: poll (its id), shares (the percentage of voters who chose each choice, whole numbers in the choices' order, adding up to 100), votes (how many people voted, as many as would answer such a poll there) and consensus (one sentence: what the public said and why).`,
+  "  • Decide the shares from what that public really thinks of the question in this world, never from what the leader would like to hear. A poll asked in a country at war, in a crisis or under a government its people distrust can go against it.",
+  "  • The result is public opinion the government has to live with: let it show where it matters, in the events and in what people post (quoting the poll, cheering or mocking the result).",
+];
+
+// The [Social Media] block of a time skip's prompt: what was posted, as public
+// statements that can move events, and what the skip is to write in its
+// socialPosts field. `players` the polities people play (their leaders' posts
+// are theirs alone to write); `round` the round being simulated.
+//
+// `writePosts: false` (the skip no longer writes Rostra's posts: they are
+// written when the player opens it, gameplay.js generateRostraPosts): the block
+// carries only what the turn must answer for: the player's posts since the last
+// skip, as their own public words, and the polls the public is to answer. ""
+// when there is neither.
+// i18n-ignore: the model's instructions, never shown.
+export const socialFeedPromptBlock = ({ feed = [], players = [], round = 0, writePosts = true } = {}) => {
+  const people = list(players).map(clean).filter(Boolean);
+  const playerNames = people.length ? people.join(", ") : "the player's polity";
+  const posts = normalizeSocialFeed(feed);
+  const polls = openPolls(posts);
+  if (!writePosts) {
+    const mine = posts.filter((post) => post.kind === "player" && Number(post.round) >= Number(round)).slice(-10);
+    const shown = [...mine];
+    for (const post of polls) if (!shown.some((entry) => entry.id === post.id)) shown.push(post);
+    if (!shown.length) return "";
+    shown.sort((a, b) => postNumber(a.id) - postNumber(b.id));
+    return [
+      "[Social Media]",
+      "Rostra is this world's social network. What the player posted there is a public statement and can move events as a speech would: insult a neighbour or reassure an ally, calm a market or start a run on it, call people into the streets, embarrass a government or sink a negotiation. Where a post would really have consequences in this period, write them into the events. The rest of Rostra is written separately, so write no posts of your own.",
+      `Posts by the leader of ${playerNames} are the player's own words, made in public: carry their consequences like those of an order, and never treat them as private.`,
+      shown.map((post) => describePost(post, posts, round)).join("\n"),
+      ...(polls.length ? pollInstructions(polls) : []),
+    ].join("\n");
+  }
+  const lines = promptLines(posts, round);
+  const everyday = wantsEverydayPost(posts, round);
   return [
     "[Social Media]",
     "Rostra is this world's social network, where the people who make the news post in public. Each post below is a public statement by the person who wrote it, and it can move events as a speech would: a leader's post can insult a neighbour or reassure an ally, calm a market or start a run on it, call people into the streets, embarrass a government or sink a negotiation. Where a post would really have consequences in this period, write them into the events, and let the people it concerns answer it.",
@@ -624,10 +705,6 @@ export const socialFeedPromptBlock = ({ feed = [], players = [], round = 0 } = {
       : "  • No post about everyday things this time: every post is about world affairs.",
     `Each post: author (a person's full name, never a country, a government or a people), role (their office or what they do), country (the exact map name of the polity they belong to, or empty), date (YYYY-MM-DD inside the period), text (at most ${SOCIAL_POST_MAX_CHARS} characters, written as that person would post it, in the language the events are written in), quote (the id of the post it quotes, from the list above or "#2" for the 2nd post of your own list, else empty).`,
     `Never write a post as the leader of ${playerNames}, or as anyone who speaks for ${people.length > 1 ? "their governments" : "its government"}: those posts are the player's to write. Their opposition, press and people may post.`,
-    ...(polls.length ? [
-      `Write pollResults: the player's open ${polls.length === 1 ? "poll" : "polls"} (${polls.map((post) => post.id).join(", ")}), as the public of the leader's country voted on ${polls.length === 1 ? "it" : "them"} during this period. For each: poll (its id), shares (the percentage of voters who chose each choice, whole numbers in the choices' order, adding up to 100), votes (how many people voted, as many as would answer such a poll there) and consensus (one sentence: what the public said and why).`,
-      "  • Decide the shares from what that public really thinks of the question in this world, never from what the leader would like to hear. A poll asked in a country at war, in a crisis or under a government its people distrust can go against it.",
-      "  • The result is public opinion the government has to live with: let it show where it matters, in the events and in what people post (quoting the poll, cheering or mocking the result).",
-    ] : []),
+    ...(polls.length ? pollInstructions(polls) : []),
   ].join("\n");
 };

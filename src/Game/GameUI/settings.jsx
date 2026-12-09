@@ -47,8 +47,9 @@ import {
     getActiveAiRequestCount,
 } from "../AI/aiRequestControl.js";
 import { PLAYER_FOCUS_LEVELS, normalizePlayerFocus } from "../AI/playerFocus.js";
-import { getActivePlayerFocus, useActiveFeatures } from "../../runtime/gameFeatures.js";
-import { playerFocusOf, withFeatureOverride } from "../../../server/gameFeatures.js";
+import { PLAY_STYLES, normalizePlayStyle } from "../AI/playStyle.js";
+import { getActivePlayerFocus, getActivePlayStyle, useActiveFeatures } from "../../runtime/gameFeatures.js";
+import { playStyleOf, playerFocusOf, withFeatureOverride } from "../../../server/gameFeatures.js";
 import {
     isRatingEnabled,
     isTelemetryEnabled,
@@ -2621,6 +2622,74 @@ const PlayerFocusSetting = () => {
     );
 };
 
+// How the world is told to the player (AI/playStyle.js). Kept with the GAME, as
+// Player focus is: a Domestic economy game should not decide how the next
+// sandbox game reads. A scenario author sets where new games start, in the
+// library's Features tab.
+const PLAY_STYLE_HINTS = {
+    classic: "The whole world, written in full. The game as it has always been.",
+    domestic: "Your own country in full. The rest of the world keeps living but is told in a few lines, you get fewer events per skip, no unprompted notes between skips, and routine business with other powers is not pressed on you as letters.",
+};
+
+const PlayStyleSetting = () => {
+    useActiveFeatures();
+    const library = useLibraryState();
+    const [saving, setSaving] = useState(false);
+    const [error, setError] = useState("");
+    const gameId = library.activeGameId;
+    const scenarioStyle = normalizePlayStyle(playStyleOf(library.runtimeScenario?.features));
+    const override = library.activeGame?.features?.playStyle?.level;
+    const style = normalizePlayStyle(getActivePlayStyle());
+    const following = !override;
+
+    const choose = async (value) => {
+        if (!gameId) { setError("No game is open, so there is nothing to set it on."); return; }
+        setSaving(true);
+        setError("");
+        try {
+            // null clears the override, so the game follows its scenario again; the
+            // game's other overrides are sent along rather than wiped.
+            const features = withFeatureOverride(library.activeGame?.features, "playStyle", value ? { level: value } : null);
+            await saveGame(gameId, { features });
+        } catch (problem) {
+            setError(problem?.message || "That could not be saved.");
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    const scenarioLabel = PLAY_STYLES.find((entry) => entry.key === scenarioStyle)?.label ?? scenarioStyle;
+    return (
+        <div style={fieldGroupStyle}>
+        <label style={{ ...labelStyle, fontWeight: 700 }}>Play style — for this game</label>
+        <select
+        disabled={saving || !gameId}
+        value={following ? "" : style}
+        onChange={(event) => choose(event.target.value || null)}
+        style={{ ...inputStyle, cursor: "pointer" }}
+        >
+        <option value="" style={{ color: "black" }}>{`Scenario default (${scenarioLabel})`}</option>
+        {PLAY_STYLES.map((entry) => (
+            <option key={entry.key} value={entry.key} style={{ color: "black" }}>
+            {entry.label}
+            </option>
+        ))}
+        </select>
+        <div style={helperStyle}>
+        {PLAY_STYLES.map((entry) => (
+            <div key={entry.key} style={{ marginBottom: 4, opacity: entry.key === style ? 1 : 0.65 }}>
+            <strong>{entry.label}</strong> — {PLAY_STYLE_HINTS[entry.key]}
+            </div>
+        ))}
+        <div style={{ marginTop: 6 }}>
+        It takes effect from the next skip. Nothing is cut from the world: what other powers do still changes the map.
+        </div>
+        {error ? <div style={{ color: "#fca5a5", marginTop: 6 }}>{error}</div> : null}
+        </div>
+        </div>
+    );
+};
+
 const SettingsSection = ({ title, description, right, children }) => (
     <section style={{ background: "var(--oh-ui-surface, rgba(255,255,255,0.025))", border: "1px solid var(--oh-ui-line, rgba(255,255,255,0.06))", borderRadius: "14px", padding: "1.1rem 1.25rem" }}>
         <div style={{ alignItems: "flex-start", display: "flex", gap: "0.75rem", justifyContent: "space-between", marginBottom: "0.85rem" }}>
@@ -3142,9 +3211,9 @@ const SettingsWorkspace = ({
                 <ReasoningSection />
                 <RequestBudgetSection />
                 <SettingsSection title="Generation behavior" description="Bound model waiting behavior without changing the deterministic fallback path.">
-                    {forGame ? <PlayerFocusSetting /> : (
+                    {forGame ? <><PlayerFocusSetting /><PlayStyleSetting /></> : (
                         <div style={{ ...helperStyle, marginBottom: "0.8rem" }}>
-                            Player focus is set for each game on its own: open the game, then ☰ → Settings → AI.
+                            Player focus and play style are set for each game on its own: open the game, then ☰ → Settings → AI.
                         </div>
                     )}
                     <Toggle label="Limit AI generation" enabled={mapSettings.limitAiGeneration} onToggle={() => updateMapSetting("limitAiGeneration", MAP_SETTING_KEYS.limitAiGeneration, !mapSettings.limitAiGeneration)} />

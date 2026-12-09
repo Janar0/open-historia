@@ -3837,8 +3837,11 @@ export const withEventImpacts = (tool) => {
 // Off, without the field, so the skip is not asked for posts nobody would see.
 // `polls`: the player has an open poll, so the public's answer to it is asked
 // for too, just before the posts (a cut that falls among the posts keeps it).
+// `posts: false`: the skip is not asked for Rostra's posts (they are written
+// when the player opens Rostra, gameplay.js generateRostraPosts), but is still
+// asked for the public's answer to an open poll, which belongs to the turn.
 // Any other tool comes back as it was.
-export const withSocialPosts = (tool, on = true, { polls = false } = {}) => {
+export const withSocialPosts = (tool, on = true, { polls = false, posts: writePosts = true } = {}) => {
   const properties = tool?.schema?.properties;
   if (!properties?.events || !properties[SOCIAL_POSTS_FIELD]) return tool;
   const { [SOCIAL_POSTS_FIELD]: posts, [POLL_RESULTS_FIELD]: _asked, ...rest } = properties;
@@ -3847,7 +3850,11 @@ export const withSocialPosts = (tool, on = true, { polls = false } = {}) => {
     ...tool,
     schema: {
       ...tool.schema,
-      properties: { ...rest, ...(polls ? { [POLL_RESULTS_FIELD]: POLL_RESULTS_SENT_SCHEMA } : {}), [SOCIAL_POSTS_FIELD]: posts },
+      properties: {
+        ...rest,
+        ...(polls ? { [POLL_RESULTS_FIELD]: POLL_RESULTS_SENT_SCHEMA } : {}),
+        ...(writePosts ? { [SOCIAL_POSTS_FIELD]: posts } : {}),
+      },
     },
   };
 };

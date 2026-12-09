@@ -63,15 +63,17 @@ test("a place's posts are one request, made on a pick or a press and never for t
   assert.match(read("../../main.jsx"), /deleteDatabase\("oh-listen-in"\)/);
 });
 
-test("an empty feed says so and offers Refresh: one request, made on the press", () => {
+test("an empty feed says so and offers Refresh: one request, made on the press; the open panel writes once for itself", () => {
   const refresh = read("./rostraRefresh.jsx");
-  assert.match(panel, /posts\.length === 0 && tab === "all" \? \(\n\s*<EmptyFeedRefresh canPost=\{canPost\} \/>/);
+  assert.match(panel, /posts\.length === 0 && tab === "all" \? \(\n\s*<EmptyFeedRefresh canPost=\{canPost\} writing=\{writing\} \/>/);
   assert.match(refresh, />Nothing has been posted yet\.</);
-  // The one call, inside the press's handler; nothing asks on render.
-  assert.equal(refresh.match(/generateRostraPosts\(/g).length, 1);
-  assert.match(refresh, /const refresh = async \(\) => \{\n\s*if \(busy\) return;/);
-  assert.match(refresh, /onClick=\{\(\) => void refresh\(\)\}/);
-  assert.doesNotMatch(refresh, /useEffect/);
+  // Two places call the model: the hook that writes on opening (once for each
+  // round, rostraOnOpen.test.js) and this press's handler. Nothing asks on render.
+  assert.equal(refresh.match(/generateRostraPosts\(/g).length, 2);
+  const button = refresh.slice(refresh.indexOf("const EmptyFeedRefresh = ("));
+  assert.match(button, /const refresh = async \(\) => \{\n\s*if \(busy\) return;/);
+  assert.match(button, /onClick=\{\(\) => void refresh\(\)\}/);
+  assert.doesNotMatch(button, /useEffect/);
   // Search's empty place uses the same button.
   assert.match(search, /<RefreshButton onClick=\{ask\} \/>/);
   assert.doesNotMatch(search, />Load posts</);

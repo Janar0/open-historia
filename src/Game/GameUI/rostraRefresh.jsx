@@ -1,16 +1,20 @@
 /*! Open Historia — Rostra's empty feed and its Refresh © 2026 Nicholas Krol, AGPL-3.0-or-later (see LICENSE). */
-// "if there are no posts, it should say refresh page with a refresh button to
-// generate them" (the owner, 2026-11-03). A new game's feed is empty until the
-// first time skip writes posts; Refresh asks for them now: ONE AI request
-// (AI/gameplay.js generateRostraPosts), made on the press and never by itself,
-// which writes the posts into the feed.
+// A time skip no longer writes Rostra's posts: they are written when the player
+// opens Rostra, ONE AI request (AI/gameplay.js generateRostraPosts), once for
+// each round, and only while no skip is running and the game has social media
+// (useRostraOnOpen). If that request fails the feed shows why with a Refresh
+// to try again, and the empty feed's Refresh ("if there are no posts, it should
+// say refresh page with a refresh button to generate them", the owner,
+// 2026-11-03) is the same button.
 //
 // Kept apart from social.jsx, which asks no model of its own; Search's place
 // feeds use the same button (rostraSearch.jsx).
 
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 
 import { generateRostraPosts } from "../AI/gameplayLazy.js";
+import { isFeatureEnabled, useActiveFeatures } from "../../runtime/gameFeatures.js";
+import { rostraNeedsUpdate } from "../../runtime/socialFeed.js";
 
 const INK = "#f4f4f5";
 const INK_SOFT = "rgba(244,244,245,0.56)";
@@ -42,9 +46,55 @@ export const RefreshButton = ({ busy = false, disabled = false, onClick }) => (
   </>
 );
 
+// Writes Rostra's posts when the panel is opened and the world has moved on
+// since the last of them (runtime/socialFeed.js rostraNeedsUpdate): ONE request,
+// at most once for each game and round whether it works or not, so a failure
+// never loops. Not while a time skip runs (it writes the feed back with the
+// world) and not in a game without social media. `retry` asks again on the
+// player's press. Answers { busy, error, retry }.
+export const useRostraOnOpen = ({ isOpen, feed, round, gameKey = "", turnRunning = false }) => {
+  const on = isFeatureEnabled(useActiveFeatures(), "socialMedia");
+  const due = on && rostraNeedsUpdate(feed, round);
+  const key = `${gameKey}:${round}`;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const tried = useRef("");
+  const alive = useRef(true);
+  const running = useRef(false);
+  useEffect(() => {
+    alive.current = true;
+    return () => { alive.current = false; };
+  }, []);
+
+  const write = useCallback(async () => {
+    if (running.current) return;
+    running.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      const { kept } = await generateRostraPosts();
+      if (!kept && alive.current) setError("No posts came back. Try again.");
+    } catch (failure) {
+      if (alive.current) setError(String(failure?.message || failure || "The posts could not be loaded."));
+    } finally {
+      running.current = false;
+      if (alive.current) setBusy(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen || !due || turnRunning || tried.current === key) return;
+    tried.current = key;
+    void write();
+  }, [isOpen, due, turnRunning, key, write]);
+
+  return { busy, error, retry: write, due };
+};
+
 // The main feed with nothing in it. `canPost`: not while a time skip runs (it
-// writes the feed back with the world).
-const EmptyFeedRefresh = ({ canPost = true }) => {
+// writes the feed back with the world). `writing`: the write on opening is
+// under way, so there is nothing to press.
+const EmptyFeedRefresh = ({ canPost = true, writing = false }) => {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const refresh = async () => {
@@ -60,6 +110,13 @@ const EmptyFeedRefresh = ({ canPost = true }) => {
       setBusy(false);
     }
   };
+  if (writing) {
+    return (
+      <div style={{ padding: "1.6rem 1.1rem", textAlign: "center" }}>
+        <div style={{ color: INK_SOFT, fontSize: "0.8rem" }}>Writing the day's posts…</div>
+      </div>
+    );
+  }
   return (
     <div style={{ padding: "1.6rem 1.1rem", textAlign: "center" }}>
       <div style={{ color: INK, fontSize: "0.9rem", fontWeight: 750 }}>Nothing has been posted yet.</div>

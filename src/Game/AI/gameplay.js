@@ -229,7 +229,7 @@ import {
   POLL_RESULTS_FIELD,
   withoutGroupOps,
 } from "./gameplaySchemas.js";
-import { placeRostraLines, readSkipPollResults, readSkipPosts, rostraRefreshRules, socialFeedPromptBlock, withSkipPosts } from "../../runtime/socialFeed.js";
+import { placeRostraLines, readSkipPollResults, readSkipPosts, rostraFeedLines, rostraSince, rostraUpdateRules, socialFeedPromptBlock, withSkipPosts } from "../../runtime/socialFeed.js";
 import { knownPolityNames } from "../../runtime/countryInfoPanel.js";
 import { airOn, frontsOn, strategyNetOn, transportMediaOn, warPartsOffBlock } from "./frontsGate.js";
 import { placeStrikes } from "./frontTurn.js";
@@ -496,7 +496,8 @@ import { isFallbackListConfigured } from "./providerConfig.js";
 import { assertCampaignUnchanged, campaignChanged } from "../../runtime/campaignGuard.js";
 import { HELD_TURN_STALE_NOTE, heldTurnOutdated, mergeActionsAtCommit, restorePointProblem, restorePointsFor, storedActionsForMerge } from "../../runtime/turnCommit.js";
 import { getLibraryState, readGameParkedTurn, removeGameParkedTurn, writeGameParkedTurn } from "../../runtime/library.js";
-import { getActivePlayerFocus, getActiveWorldDirection, idleDiplomacyChancePerMinute, isActiveFeatureEnabled } from "../../runtime/gameFeatures.js";
+import { getActivePlayerFocus, getActivePlayStyle, getActiveWorldDirection, idleDiplomacyChancePerMinute, isActiveFeatureEnabled } from "../../runtime/gameFeatures.js";
+import { buildPlayStyleDirective, effectiveEventPace } from "./playStyle.js";
 import { describeIntervention, journalTurn, truncateTurn } from "./intervene.js";
 import { applyChatActionBatch, describeChatActionFeedback } from "./chatActions.js";
 import { partitionInstitutionChatActions } from "./institutionChatActions.js";
@@ -1252,7 +1253,7 @@ const selectBreadthRepairContext = (state, context) => {
     originDate,
     targetDate,
     horizonDays: safeDays,
-    eventCeiling: segmentEventRange(safeDays, plannedActionCount, { pace: getActiveWorldDirection()?.eventPace })[1],
+    eventCeiling: segmentEventRange(safeDays, plannedActionCount, { pace: effectiveEventPace(getActiveWorldDirection(), getActivePlayStyle()) })[1],
     generationSource: normalizeString(state.generation?.source) || "ai",
   };
 };
@@ -3055,16 +3056,23 @@ const buildJumpLiveState = async ({ variables = {}, lookups = null, reminders = 
   const mandates = buildOpenInstitutionalMandatesBlock(world);
   if (mandates) blocks.push(mandates);
 
-  // Rostra, the social network (runtime/socialFeed.js): what was posted, as
-  // public statements that move events, and the posts this period is to add
-  // in the answer's socialPosts field. Here, among the live records, so the
+  // Rostra, the social network (runtime/socialFeed.js): the player's posts, as
+  // public statements that move events. Here, among the live records, so the
   // prompt's cacheable opening is the same with or without posts. Nothing at
   // all where the game has no Rostra (server/gameFeatures.js socialMedia).
-  if (isActiveFeatureEnabled("socialMedia")) blocks.push(socialFeedPromptBlock({
-    feed: world.socialFeed,
-    players: humanCountriesOf(game).map((country) => toCountryName(country) || country),
-    round: Number(game?.round) || 0,
-  }));
+  // Rostra's posts are no longer written here: they are written when the player
+  // opens it (generateRostraPosts), so the turn carries only what the player
+  // posted since the last skip and the polls the public is to answer, and
+  // nothing when there is neither.
+  if (isActiveFeatureEnabled("socialMedia")) {
+    const social = socialFeedPromptBlock({
+      feed: world.socialFeed,
+      players: humanCountriesOf(game).map((country) => toCountryName(country) || country),
+      round: Number(game?.round) || 0,
+      writePosts: false,
+    });
+    if (social) blocks.push(social);
+  }
 
   const reputation = normalizeString(variables.playerPolityReputationContext);
   const intelligence = normalizeString(variables.playerPolityIntelligenceContext);
@@ -3203,6 +3211,15 @@ ${brief}`);
   const focusDirective = normalizeString(variables?.playerFocusDirective);
   if (focusDirective) blocks.push(focusDirective);
 
+  // How the player chose the world to be told (playStyle.js): Domestic keeps the
+  // wider world short, and says so here, after the focus and before the author's
+  // direction, which still outranks it. Nothing for Classic.
+  const styleDirective = buildPlayStyleDirective({
+    style: getActivePlayStyle(),
+    playerPolity: normalizeString(variables?.playerPolity),
+  });
+  if (styleDirective) blocks.push(styleDirective);
+
   // The scenario author's direction (worldDirection.js). Where the player's focus
   // and the world's share together ask for more than the whole period, the world's
   // share gives way (docs/adr/0003).
@@ -3290,7 +3307,7 @@ const taskToolFor = (taskKey, { customFullStatSheet, customStatRows, statIndexRo
     // Its poll answers whether or not a poll is open, so the function stays the
     // same from turn to turn (a provider caches it with the prompt); answers to
     // polls that are not open are dropped (socialFeed.js readSkipPollResults).
-    ? withSocialPosts(advisedTool, isActiveFeatureEnabled("socialMedia"), { polls: true })
+    ? withSocialPosts(advisedTool, isActiveFeatureEnabled("socialMedia"), { polls: true, posts: false })
     : advisedTool;
   // A first reading's sheet can carry the service's rating, in the same request
   // (generateCountryStatSheet rateIntelligence, gameplaySchemas.js
@@ -13369,10 +13386,14 @@ export const generatePlaceFeed = async ({ place, language: askedLanguage, signal
   };
 };
 
-// ---- Rostra's first posts -------------------------------------------------------
-// The empty feed's Refresh (GameUI/rostraRefresh.jsx): ONE request, made because
-// the player pressed it, for the posts the people who make the news are writing
-// now (runtime/socialFeed.js rostraRefreshRules). Read as a skip's posts are
+// ---- Rostra, written when it is opened -------------------------------------------
+// A time skip no longer writes Rostra's posts (a quarter of its answer, for a
+// tab the player may not open): ONE request, made when the player opens Rostra
+// and nothing of the world's was posted this round (GameUI/rostraRefresh.jsx),
+// or presses Refresh on a feed that failed to write, writes them. With posts
+// already there, it writes what happened since the last of them, with answers
+// to what the player posted (runtime/socialFeed.js rostraUpdateRules); on an
+// empty feed, the first posts of the game. Read as a skip's posts are
 // (readSkipPosts) and written into the feed in the save's own queue, unless a
 // time skip began or the player left the game while the model was writing.
 // Answers how many posts were kept.
@@ -13383,17 +13404,19 @@ export const generateRostraPosts = async ({ signal } = {}) => {
   const world = normalizeWorldState(bundle.world);
   const gameDate = normalizeString(bundle.game?.gameDate);
   const round = Number(bundle.game?.round) || 0;
+  const since = rostraSince(world.socialFeed);
   const variables = await buildTemplateVariables(bundle, { taskKey: "rostraFeed" });
-  const read = (posts, feed, latest) => readSkipPosts(posts, { feed, from: "", to: gameDate, round, knownNames: knownPolityNames(latest) });
+  const read = (posts, feed, latest) => readSkipPosts(posts, { feed, from: since, to: gameDate, round, knownNames: knownPolityNames(latest) });
+  const players = humanCountriesOf(bundle.game).map((country) => toCountryName(country) || country);
   const { payload } = await runJsonTask("rostraFeed", {
     signal,
-    userMessage: "Nothing has been posted on Rostra yet. Write the first posts.",
+    userMessage: since ? "Write the posts since the last time skip." : "Nothing has been posted on Rostra yet. Write the first posts.",
     variables: {
       ...variables,
-      rostraFeedRules: rostraRefreshRules({
-        players: humanCountriesOf(bundle.game).map((country) => toCountryName(country) || country),
-        date: gameDate,
-      }),
+      rostraFeedTask: since
+        ? `The world has moved on since the last posts on Rostra. Write the posts since then.\n\n[Posts already on Rostra]\n${rostraFeedLines(world.socialFeed, { round }) || "None."}`
+        : "Nothing has been posted yet: write the first posts.",
+      rostraFeedRules: rostraUpdateRules({ players, date: gameDate, since }),
       rostraFeedLanguage: readingLanguageName(normalizeString(bundle.world?.language || bundle.game?.language)),
     },
     // One usable post is a feed; none is a failed request.
@@ -16933,8 +16956,8 @@ const runJumpSegments = async ({ context, onEvents, onProgress, signal, state })
       const scriptedPoliticalInstruction = buildScriptedPoliticalImpactInstruction(scriptedPoliticalRequirements, { world: ledgerWorld });
       state.structuralScriptedFallbackBlocked = scriptedPoliticalRequirements.length > 0;
       const [pacedMin, pacedMax] = segmentCount > 1
-        ? segmentEventRange(spanDays, plannedActionShare, { pace: direction?.eventPace, totalDays: safeDays })
-        : segmentEventRange(safeDays, plannedActionCount, { pace: direction?.eventPace });
+        ? segmentEventRange(spanDays, plannedActionShare, { pace: effectiveEventPace(direction, getActivePlayStyle()), totalDays: safeDays })
+        : segmentEventRange(safeDays, plannedActionCount, { pace: effectiveEventPace(direction, getActivePlayStyle()) });
       // A retry of the player's failed events asks for those and no more.
       const amendCount = context.amend
         ? Math.max(1, normalizeArray(context.amend.failures?.events).length, normalizeArray(context.amend.failures?.orders).length)

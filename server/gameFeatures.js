@@ -208,6 +208,31 @@ export const FEATURE_DEFINITIONS = Object.freeze([
       }),
     ]),
   }),
+  // How the world is told to the player (src/Game/AI/playStyle.js). Classic is
+  // the game as it has always been. Domestic is for a player who came to build
+  // their own country: it is written in full, the rest of the world keeps living
+  // but is told in a few lines, and the routine business with other powers is
+  // not pressed on the player as letters. The scenario sets where a new game
+  // starts and the player changes it for their own game in Settings.
+  Object.freeze({
+    key: "playStyle",
+    label: "Play style",
+    toggleable: false,
+    description: "How much of the wider world the player is told at length. Classic: the whole world, written in full. Domestic: the player's own country in full, the rest of the world kept short but still alive (its wars, treaties and crises still happen and still change the map), fewer events per period, no unprompted notes between turns, and routine business with other powers handled by the foreign ministry instead of letters to the player.",
+    settings: Object.freeze([
+      Object.freeze({
+        key: "level",
+        type: "choice",
+        label: "The scenario starts on",
+        defaultValue: "classic",
+        options: Object.freeze([
+          Object.freeze({ value: "classic", label: "Classic", description: "The whole world, written in full. The built-in feel." }),
+          Object.freeze({ value: "domestic", label: "Domestic", description: "Your own country in full; the rest of the world short, and routine foreign business not pressed on you." }),
+        ]),
+        description: "Where a new game on this scenario starts. Players change it for their own game in Settings.",
+      }),
+    ]),
+  }),
 ]);
 
 export const FEATURE_KEYS = Object.freeze(FEATURE_DEFINITIONS.map((definition) => definition.key));
@@ -589,11 +614,18 @@ export const playerFocusOf = (features) => {
   return typeof level === "string" && level ? level : "balanced";
 };
 
+// The play style this game plays with (src/Game/AI/playStyle.js holds what each
+// style means): "domestic" only when it was chosen, so a game saved before the
+// feature existed, or with an unknown value, plays Classic.
+export const playStyleOf = (features) => (features?.playStyle?.level === "domestic" ? "domestic" : "classic");
+
 // Idle diplomacy rolls once a minute while the game is on screen; an average
 // interval of N minutes is a chance of 1/N per roll. 0 when the feature is off.
 export const idleDiplomacyChancePerMinute = (features) => {
   const idle = features?.idleDiplomacy;
   if (!idle || idle.enabled === false) return 0;
+  // Domestic play: the other powers do not write to the player between turns.
+  if (playStyleOf(features) === "domestic") return 0;
   const minutes = Number(idle.averageMinutes);
   return 1 / Math.max(1, Number.isFinite(minutes) ? minutes : 8);
 };

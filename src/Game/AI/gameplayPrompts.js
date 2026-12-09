@@ -293,7 +293,7 @@ export const PROMPT_SECTION_DEFINITIONS = [
     type: "task",
   },
   {
-    description: "The first posts on Rostra, the social network: what the people who make the news write when the player presses Refresh on an empty feed.",
+    description: "Rostra, the social network, written when the player opens it: what the people who make the news have written since the last time skip, or the first posts of a game; also what Refresh asks for.",
     key: "rostraFeed",
     label: "Rostra Refresh",
     type: "task",

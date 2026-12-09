@@ -27,7 +27,8 @@ import { describeJumpCost, requestDay, savingRequests, unlimitedRequests } from 
 import { REQUEST_AGENT, describeRequestActivity, formatElapsedClock, requestActivity } from "../AI/requestActivity.js";
 import { agentClient, openAgentFolder } from "../AI/agentConnection.js";
 import { AGENT_BUTTON_STYLE } from "./agentWaitingNotice.jsx";
-import { getActivePlayerFocus, useActiveFeatures } from "../../runtime/gameFeatures.js";
+import { getActivePlayerFocus, getActivePlayStyle, useActiveFeatures } from "../../runtime/gameFeatures.js";
+import { eventTeaser, isFoldedWorldEvent } from "../AI/playStyle.js";
 import { logDebugEvent, setDebugLogContext } from "../../runtime/debugLog.js";
 import { useFailureReportButton } from "../../runtime/saveDebugLog.js";
 import { EVENT_TAG_ENUM } from "../../runtime/eventTags.js";
@@ -780,6 +781,11 @@ const FiledEventsSection = ({ events }) => {
 };
 
 const EventCard = ({ event, footer = null, lookups, openMapChanges = null, onToggleMapChanges = null }) => {
+    // Domestic play folds a minor event of the wider world to its title and a
+    // line (AI/playStyle.js); a click opens it. Never one that carries a
+    // document, a strike or an offer, and never in Classic.
+    useActiveFeatures();
+    const [open, setOpen] = useState(false);
     // The model's category tags, then what the event is about: links the map
     // can fly to when the card has them, the participants it names otherwise.
     const links = useMemo(
@@ -792,6 +798,12 @@ const EventCard = ({ event, footer = null, lookups, openMapChanges = null, onTog
         [event, lookups],
     );
     const struck = typeof lookups?.eventStrikes === "function" ? lookups.eventStrikes(event).length > 0 : false;
+    const folded = !open
+        && getActivePlayStyle() === "domestic"
+        && isFoldedWorldEvent(event)
+        && documents.length === 0
+        && !footer
+        && !struck;
     const mapChanges = describeEventMapChanges(event, lookups);
     const mapChangeCount = mapChanges.length;
     const [ownMapChanges, setOwnMapChanges] = useState(false);
@@ -845,7 +857,7 @@ const EventCard = ({ event, footer = null, lookups, openMapChanges = null, onTog
         </div>
 
         <div style={{ display: "flex", flexDirection: "column", gap: "0.65rem", padding: "0.95rem 1rem 1rem" }}>
-        {(tags.length > 0 || links?.length > 0 || struck) && (
+        {!folded && (tags.length > 0 || links?.length > 0 || struck) && (
             <div style={{ display: "flex", flexWrap: "wrap", gap: "0.35rem" }}>
             {struck && <StrikePill onWatch={() => lookups?.watchStrikes?.(event)} />}
             {tags.map((tag) => (
@@ -856,7 +868,7 @@ const EventCard = ({ event, footer = null, lookups, openMapChanges = null, onTog
             ))}
             </div>
         )}
-        {showMapChanges && mapChanges.length > 0 && (
+        {!folded && showMapChanges && mapChanges.length > 0 && (
             <div style={{ background: "rgba(96,165,250,0.06)", border: "1px solid rgba(96,165,250,0.18)", borderRadius: "12px", display: "grid", gap: "0.3rem", padding: "0.55rem 0.7rem" }}>
             <div style={{ color: "#bfdbfe", fontSize: "0.64rem", fontWeight: 800, letterSpacing: "0.06em", textTransform: "uppercase" }}>What changed on the map</div>
             {mapChanges.map((change, index) => (
@@ -872,12 +884,28 @@ const EventCard = ({ event, footer = null, lookups, openMapChanges = null, onTog
         {event.title}
         </div>
 
-        {event.description && (
+        {folded && (
+            <>
+            <div data-no-translate style={{ color: "rgba(228,228,231,0.7)", fontSize: "0.75rem", lineHeight: 1.5 }}>
+            {eventTeaser(event.description, 160)}
+            </div>
+            <button
+            type="button"
+            className="oh-tap-row"
+            aria-expanded={open}
+            onClick={() => setOpen(true)}
+            style={{ alignSelf: "flex-start", background: "none", border: "none", color: "rgba(147,197,253,0.95)", cursor: "pointer", fontSize: "0.72rem", fontWeight: 700, padding: "0.1rem 0" }}
+            >
+            Read more
+            </button>
+            </>
+        )}
+        {event.description && !folded && (
             <Markdown bare className="timeline-markdown" written={written !== undefined} style={{ color: "rgba(228,228,231,0.82)", fontSize: "0.77rem", lineHeight: "1.58" }}>
             {event.description}
             </Markdown>
         )}
-        <EventQuotation quote={event.quote} />
+        {!folded && <EventQuotation quote={event.quote} />}
 
         {documents.length > 0 && (
             <div style={{ display: "grid", gap: "0.35rem" }}>

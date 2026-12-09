@@ -65,6 +65,23 @@ test("on, the posts come after everything the skip writes but its riders; off, t
   assert.equal(withSocialPosts(chat, false), chat);
 });
 
+test("posts: false keeps the public's answer to a poll but asks the skip for no posts (they are written when Rostra is opened)", () => {
+  const base = withFrontOrders(getGameplayTool("jumpForward"));
+  const polled = withSocialPosts(base, true, { polls: true, posts: false });
+  assert.equal(SOCIAL_POSTS_FIELD in polled.schema.properties, false);
+  assert.equal("pollResults" in polled.schema.properties, true);
+  const bare = withSocialPosts(base, true, { polls: false, posts: false });
+  assert.equal(SOCIAL_POSTS_FIELD in bare.schema.properties, false);
+  assert.equal("pollResults" in bare.schema.properties, false);
+  // Off stays off, and the default still asks for posts.
+  assert.equal(SOCIAL_POSTS_FIELD in withSocialPosts(base, false, { polls: true, posts: false }).schema.properties, false);
+  assert.equal(SOCIAL_POSTS_FIELD in withSocialPosts(base, true, { polls: true }).schema.properties, true);
+  // The riders still come last, and nothing of the posts is left in the schema (the poll's own
+  // description still points at the [Social Media] block, which carries the open poll).
+  assert.deepEqual(Object.keys(foldJumpTool(polled, { board: true, agentReports: true, history: true }).schema.properties).slice(-3), ["pollResults", AGENT_REPORTS_FIELD, HISTORY_FIELD]);
+  assert.equal(JSON.stringify(polled.schema).includes(SOCIAL_POSTS_FIELD), false);
+});
+
 test("an answer's posts never cost the turn: they are read on their own, malformed or not", () => {
   const verdict = validateGameplayPayload("jumpForward", {
     events: [],
@@ -79,7 +96,10 @@ test("an answer's posts never cost the turn: they are read on their own, malform
 
 test("the [Social Media] block goes into the live records only while the game has social media", () => {
   const live = body(gameplay, "const buildJumpLiveState = async");
-  assert.match(live, /if \(isActiveFeatureEnabled\("socialMedia"\)\) blocks\.push\(socialFeedPromptBlock\(\{\n {4}feed: world\.socialFeed,\n {4}players: humanCountriesOf\(game\)\.map/);
+  // Without the instructions to write posts (they are written when Rostra is opened), and nothing at all when
+  // there is nothing to carry into the turn: no post of the player's since the last skip, no open poll.
+  assert.match(live, /if \(isActiveFeatureEnabled\("socialMedia"\)\) \{\n {4}const social = socialFeedPromptBlock\(\{\n {6}feed: world\.socialFeed,\n {6}players: humanCountriesOf\(game\)\.map/);
+  assert.match(live, /writePosts: false,[\s\S]*?\}\);\n {4}if \(social\) blocks\.push\(social\);/);
   // After the template's static opening (promptLayout.js): the block is part of
   // ${JUMP_LIVE_STATE}, which the jump template renders after its rules.
   const template = JSON.parse(read("./defaultPrompts.json")).tasks.jumpForward;
@@ -88,7 +108,7 @@ test("the [Social Media] block goes into the live records only while the game ha
 
 test("the field is sent with the feature, read when the turn is written, and the turn keeps itself if the posts break", () => {
   // Poll answers whether or not a poll is open: the same function every turn, which a provider caches with the prompt.
-  assert.match(gameplay, /const taskTool = JUMP_TASK_KEYS\.has\(taskKey\)\n(?: {4}\/\/[^\n]*\n)* {4}\? withSocialPosts\(advisedTool, isActiveFeatureEnabled\("socialMedia"\), \{ polls: true \}\)\n {4}: advisedTool;/);
+  assert.match(gameplay, /const taskTool = JUMP_TASK_KEYS\.has\(taskKey\)\n(?: {4}\/\/[^\n]*\n)* {4}\? withSocialPosts\(advisedTool, isActiveFeatureEnabled\("socialMedia"\), \{ polls: true, posts: false \}\)\n {4}: advisedTool;/);
   assert.match(gameplay, /parseWithoutTrailingFields\(rawText, \[POLL_RESULTS_FIELD, SOCIAL_POSTS_FIELD, AGENT_REPORTS_FIELD, HISTORY_FIELD\]\)/);
   const finish = body(gameplay, "const finishTimelineJump = async");
   assert.match(finish, /socialPosts: merged\.socialPosts,/);
@@ -101,7 +121,7 @@ test("the field is sent with the feature, read when the turn is written, and the
   assert.ok(apply.indexOf("socialFeed: withSkipPosts(") < apply.indexOf("let nextWorld = worldWithImpacts;"));
 });
 
-// Posts ride in the time skip. The one exception is an empty feed's Refresh
+// The skip no longer writes the posts: opening Rostra does, and an empty feed's Refresh
 // (GameUI/rostraRefresh.jsx), a request the player makes by pressing it.
 test("the social network asks for nothing by itself: no spender, and the feed calls no model", () => {
   assert.deepEqual([...SKIP_SPENDERS], ["jump", "institutionBallots"]);
