@@ -41,6 +41,7 @@ import { commitInstitutionLifecycleCommand } from "../../runtime/institutionLife
 import { getLibraryState } from "../../runtime/library.js";
 import { campaignChanged } from "../../runtime/campaignGuard.js";
 import { TURN_RUNNING_NOTE, assertNoTurnRunning, isSimulationBusy } from "../AI/simulationStatus.js";
+import { FOREIGN_DESK_LINE_MAX, activeForeignDesk, normalizeForeignDeskLine, withForeignDesk, withForeignDeskDeclined, withForeignDeskOffered } from "../../runtime/foreignDesk.js";
 
 Chart.register(...registerables);
 
@@ -486,6 +487,78 @@ const AdvisorDeployPlace = ({ deployment, placed, onPlace }) => {
 };
 
 
+// The advisor's offer to put the foreign ministry in charge of routine foreign
+// business (runtime/foreignDesk.js). The line it drafted can be edited here;
+// handing it over or keeping the business is the player's click. The answer is
+// marked on the ADVISOR message (not local state), so the card keeps it across
+// a reload, and a ministry taken back later reads as taken back.
+const AdvisorForeignDeskOffer = ({ offer, decision, onDecide }) => {
+    const country = useRuntimeState("game", (game) => String(game?.country || ""));
+    const inCharge = useRuntimeState("world", (world) => activeForeignDesk(world, country)?.line || "", country);
+    const [line, setLine] = useState(offer.line);
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState("");
+
+    const decide = async (choice) => {
+        if (busy) return;
+        setBusy(true);
+        setError("");
+        const result = await onDecide(choice, line);
+        if (!result?.ok) setError(result?.error || "That could not be saved. Try again.");
+        setBusy(false);
+    };
+
+    const frame = { background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.18)", borderRadius: "10px", display: "flex", flexDirection: "column", gap: "0.45rem", marginTop: "0.75rem", padding: "0.6rem 0.75rem" };
+    const caption = { color: "rgba(255,255,255,0.9)", fontSize: "0.72rem", fontWeight: 700, letterSpacing: "0.06em", textTransform: "uppercase" };
+    const small = { color: "rgba(255,255,255,0.72)", fontSize: "0.76rem", lineHeight: 1.45 };
+
+    if (decision === "accepted" || (!decision && inCharge)) {
+        return (
+            <div style={frame}>
+            <span style={caption}>{"\u{1F3DB}\uFE0F Foreign Ministry"}</span>
+            <span style={small}>
+            {inCharge
+                ? "✓ The ministry is in charge of routine foreign business. Take it back any time in Actions."
+                : "The ministry was taken back. Routine foreign business reaches you again."}
+            </span>
+            </div>
+        );
+    }
+    if (decision === "declined") {
+        return (
+            <div style={frame}>
+            <span style={caption}>{"\u{1F3DB}\uFE0F Foreign Ministry"}</span>
+            <span style={small}>Kept with you. The advisor will not ask again for a while.</span>
+            </div>
+        );
+    }
+    return (
+        <div style={frame}>
+        <span style={caption}>{"\u{1F3DB}\uFE0F Foreign Ministry"}</span>
+        <span style={small}>Hand routine foreign business to the ministry. Whatever binds the state still comes to you, and you can write to any power yourself at any time.</span>
+        <textarea
+        aria-label="The ministry's standing line"
+        className="actions-composer"
+        data-no-translate
+        maxLength={FOREIGN_DESK_LINE_MAX}
+        rows={2}
+        value={line}
+        onChange={(event) => setLine(event.target.value)}
+        style={{ background: "var(--oh-ui-bg, rgba(0,0,0,0.25))", border: "1px solid rgba(255,255,255,0.15)", borderRadius: "8px", boxSizing: "border-box", color: "white", fontFamily: "sans-serif", fontSize: "0.8rem", lineHeight: "1.45", outline: "none", padding: "0.45rem 0.6rem", resize: "vertical", width: "100%" }}
+        />
+        <div style={{ display: "flex", flexWrap: "wrap", gap: "0.4rem", justifyContent: "flex-end" }}>
+        <button type="button" className="oh-tap-row" disabled={busy} onClick={() => void decide("declined")} style={{ background: "none", border: "1px solid rgba(255,255,255,0.14)", borderRadius: "8px", color: "rgba(255,255,255,0.8)", cursor: busy ? "default" : "pointer", fontFamily: "sans-serif", fontSize: "0.74rem", fontWeight: 600, padding: "0.3rem 0.7rem" }}>
+        Not now
+        </button>
+        <button type="button" className="oh-tap-row" disabled={busy || !normalizeForeignDeskLine(line)} onClick={() => void decide("accepted")} style={{ background: "rgba(255,255,255,0.1)", border: "1px solid rgba(255,255,255,0.28)", borderRadius: "8px", color: "rgba(255,255,255,0.92)", cursor: busy ? "default" : "pointer", fontFamily: "sans-serif", fontSize: "0.74rem", fontWeight: 600, padding: "0.3rem 0.7rem" }}>
+        {busy ? "Saving…" : "Hand it over"}
+        </button>
+        </div>
+        {error && <span role="alert" style={{ color: "#fca5a5", fontSize: "0.72rem", lineHeight: 1.35 }}>{error}</span>}
+        </div>
+    );
+};
+
 // A formal institution action the Advisor recommends. The model only prepares
 // this typed draft; nothing canonical happens until the human clicks here. The
 // click then goes through the same native commit functions as Institutions UI,
@@ -806,10 +879,10 @@ const formatAdvisorDate = (dateStr) => {
 // new message appended, or the streaming placeholder being replaced); memo's
 // default shallow prop comparison skips everything else, including every
 // keystroke in the composer below.
-const AdvisorMessageRow = React.memo(({ msg, msgIndex, speakerName = "Advisor", canExecute = true, canDraft = true, canReviewActions = true, allowedUnitTypes, chatDiffers, chatDir, actionStates, onOpenActions, onOpenProjects, onRetryProjects, onRetry, retrying, onDraftMessage, onDiscussAction, onProceedAction, onCancelAction, onExecuteInstitutionDraft, onPlaceDeployment }) => {
-    const { text, chartConfig, chartProblem, messageDrafts, institutionDrafts, deployments } = msg.role === "advisor"
+const AdvisorMessageRow = React.memo(({ msg, msgIndex, speakerName = "Advisor", canExecute = true, canDraft = true, canReviewActions = true, allowedUnitTypes, chatDiffers, chatDir, actionStates, onOpenActions, onOpenProjects, onRetryProjects, onRetry, retrying, onDraftMessage, onDiscussAction, onProceedAction, onCancelAction, onExecuteInstitutionDraft, onPlaceDeployment, onForeignDesk }) => {
+    const { text, chartConfig, chartProblem, messageDrafts, institutionDrafts, deployments, foreignDeskOffer } = msg.role === "advisor"
         ? parseAdvisorReply(msg.text, { allowedUnitTypes: allowedUnitTypes ? allowedUnitTypes.split(",") : null, streaming: Boolean(msg.streaming) })
-        : { text: msg.text, chartConfig: null, chartProblem: "", messageDrafts: null, institutionDrafts: null, deployments: null };
+        : { text: msg.text, chartConfig: null, chartProblem: "", messageDrafts: null, institutionDrafts: null, deployments: null, foreignDeskOffer: null };
     const asWritten = msg.role === "advisor" && chatDiffers;
 
     return (
@@ -896,6 +969,13 @@ const AdvisorMessageRow = React.memo(({ msg, msgIndex, speakerName = "Advisor", 
             ))}
             </div>
         )}
+        {canExecute && foreignDeskOffer && (
+            <AdvisorForeignDeskOffer
+            offer={foreignDeskOffer}
+            decision={msg.foreignDeskDecision}
+            onDecide={(decision, line) => onForeignDesk(msgIndex, decision, line)}
+            />
+        )}
         </div>
         {msg.time && msg.role !== "user" && (
             <span className="oh-advisor-message-time">
@@ -977,7 +1057,7 @@ const ADVISOR_RENDER_WINDOW_STEP = 20;
 // Only the last `visibleLimit` messages are drawn. `i` stays the index into
 // the WHOLE transcript: placedDeployments and completedInstitutionDrafts are
 // written back through it.
-const AdvisorMessageList = React.memo(({ messages, visibleLimit, onShowEarlier, isLoading, speakerName = "Advisor", emptyMessage = "No messages yet. Ask your advisor something!", canExecute = true, canDraft = true, canReviewActions = true, allowedUnitTypes, chatDiffers, chatDir, actionStates, onOpenActions, onOpenProjects, onRetryProjects, onRetry, retrying, onDraftMessage, onDiscussAction, onProceedAction, onCancelAction, onExecuteInstitutionDraft, onPlaceDeployment, messagesEndRef, containerRef, onScroll }) => (
+const AdvisorMessageList = React.memo(({ messages, visibleLimit, onShowEarlier, isLoading, speakerName = "Advisor", emptyMessage = "No messages yet. Ask your advisor something!", canExecute = true, canDraft = true, canReviewActions = true, allowedUnitTypes, chatDiffers, chatDir, actionStates, onOpenActions, onOpenProjects, onRetryProjects, onRetry, retrying, onDraftMessage, onDiscussAction, onProceedAction, onCancelAction, onExecuteInstitutionDraft, onPlaceDeployment, onForeignDesk, messagesEndRef, containerRef, onScroll }) => (
     <div className="oh-advisor-messages" ref={containerRef} onScroll={onScroll}>
     {messages.length === 0 && (
         <p style={{ fontSize: "0.85rem", color: "rgba(255,255,255,0.5)", marginTop: 0 }}>
@@ -1002,7 +1082,7 @@ const AdvisorMessageList = React.memo(({ messages, visibleLimit, onShowEarlier, 
     {messages.map((msg, i) => (i < messages.length - visibleLimit ? null : msg.role === "notice"
         ? <AdvisorDocumentNotice key={msg.id || i} notice={msg} />
         : (
-        <AdvisorMessageRow key={i} msg={msg} msgIndex={i} speakerName={speakerName} canExecute={canExecute} canDraft={canDraft} canReviewActions={canReviewActions} allowedUnitTypes={allowedUnitTypes} chatDiffers={chatDiffers} chatDir={chatDir} actionStates={actionStates} onOpenActions={onOpenActions} onOpenProjects={onOpenProjects} onRetryProjects={i === messages.length - 1 && msg.projectsProblem ? onRetryProjects : undefined} onDraftMessage={onDraftMessage} onDiscussAction={onDiscussAction} onProceedAction={onProceedAction} onCancelAction={onCancelAction} onExecuteInstitutionDraft={onExecuteInstitutionDraft} onPlaceDeployment={onPlaceDeployment}
+        <AdvisorMessageRow key={i} msg={msg} msgIndex={i} speakerName={speakerName} canExecute={canExecute} canDraft={canDraft} canReviewActions={canReviewActions} allowedUnitTypes={allowedUnitTypes} chatDiffers={chatDiffers} chatDir={chatDir} actionStates={actionStates} onOpenActions={onOpenActions} onOpenProjects={onOpenProjects} onRetryProjects={i === messages.length - 1 && msg.projectsProblem ? onRetryProjects : undefined} onDraftMessage={onDraftMessage} onDiscussAction={onDiscussAction} onProceedAction={onProceedAction} onCancelAction={onCancelAction} onExecuteInstitutionDraft={onExecuteInstitutionDraft} onPlaceDeployment={onPlaceDeployment} onForeignDesk={onForeignDesk}
         onRetry={i === messages.length - 1 && msg.role === "error" ? onRetry : undefined} retrying={retrying} />
     )))}
 
@@ -1374,7 +1454,7 @@ const AdvisorPanel = ({ isAdvisorOpen, mapRef, onClose, width, onResize, onResiz
 
         // `round` rides along with the date for applyAdvisorProjects — see its
         // comment for why a project update without one reads as stale.
-        const { gameDate, round: gameRound } = await readJson(JSON_URLS.game, {
+        const { gameDate, round: gameRound, country: askerCountry } = await readJson(JSON_URLS.game, {
             defaultValue: { gameDate: null, round: 0 },
             force: true,
         }).catch(() => ({ gameDate: null, round: 0 }));
@@ -1437,7 +1517,7 @@ const AdvisorPanel = ({ isAdvisorOpen, mapRef, onClose, width, onResize, onResiz
             // Parse once for BOTH the displayed text and persisted proposals.
             // A provider may emit multiple fenced Action arrays; each must be
             // reviewable, with none silently left as raw JSON in the message.
-            const { actionsProposal, actionBlockProblems, chartProblem, draftProblems, institutionDraftProblems, deployProblems } = parseAdvisorReply(reply, {
+            const { actionsProposal, actionBlockProblems, chartProblem, draftProblems, institutionDraftProblems, deployProblems, foreignDeskOffer } = parseAdvisorReply(reply, {
                 allowedUnitTypes: Array.isArray(moment.world?.allowedUnitTypes) ? moment.world.allowedUnitTypes : null,
             });
             const { proposals: actionProposals, problems: invalidProposals } =
@@ -1445,6 +1525,14 @@ const AdvisorPanel = ({ isAdvisorOpen, mapRef, onClose, width, onResize, onResiz
                     ? actionProposalsFromReply(actionsProposal, replyId)
                     : { proposals: [], problems: [] };
             const actionsProblems = [...actionBlockProblems, ...invalidProposals];
+            // The offer is on the world's record once the card is drawn, so the
+            // advisor does not make it again in the next reply
+            // (runtime/foreignDesk.js foreignDeskOfferDue).
+            if (foreignDeskOffer && threadId === CHIEF_ADVISOR_THREAD && !recipient && askerCountry) {
+                await mutateWorldState((world) => withForeignDeskOffered(world, askerCountry, Number(gameRound) || 0)).catch((error) => {
+                    console.warn("[advisor] could not note the foreign ministry offer:", error);
+                });
+            }
             // Same one-shot treatment for the projects board, with truncation
             // salvage: a full backfill of a long campaign is the one block big
             // enough to be cut off mid-array by the reply token cap.
@@ -1882,6 +1970,47 @@ const AdvisorPanel = ({ isAdvisorOpen, mapRef, onClose, width, onResize, onResiz
         }
     }, [mapRef, updateMessages]);
 
+    // The player's answer to the advisor's offer of the foreign ministry: handed
+    // over, it goes to the world (kept outside the turn, so no undo takes it
+    // back); refused, the round is remembered so the advisor does not ask again
+    // at once. The answer is marked on the advisor's message either way. Handing
+    // over waits for a running turn, which has already been told who answers.
+    const handleForeignDesk = React.useCallback(async (msgIndex, decision, line = "") => {
+        if (activeThreadIdRef.current !== CHIEF_ADVISOR_THREAD) {
+            return { ok: false, error: "Only your chief advisor can hand business to the ministry." };
+        }
+        if (decision === "accepted" && isSimulationBusy()) return { ok: false, error: TURN_RUNNING_NOTE };
+        if (decision === "accepted" && !normalizeForeignDeskLine(line)) return { ok: false, error: "Write the line the ministry should keep to." };
+        sideEffectPendingRef.current += 1;
+        setSideEffectsBusy(true);
+        const threadId = activeThreadIdRef.current;
+        try {
+            const game = await readJson(JSON_URLS.game, { defaultValue: {}, force: true }).catch(() => ({}));
+            const player = String(game?.country || "").trim();
+            const round = Number(game?.round) || 0;
+            if (!player) return { ok: false, error: "There is no country to hand the business of." };
+            await mutateWorldState((world) => (decision === "accepted"
+                ? withForeignDesk(world, player, line, { round, date: String(game?.gameDate || "") })
+                : withForeignDeskDeclined(world, player, round)));
+            const next = updateMessages((prev) => {
+                const next = prev.slice();
+                const target = next[msgIndex];
+                if (!target) return prev;
+                next[msgIndex] = { ...target, foreignDeskDecision: decision };
+                return next;
+            });
+            await saveMessages(next, threadId);
+            logDebugEvent("action", decision === "accepted" ? `Foreign ministry put in charge: ${normalizeForeignDeskLine(line)}` : "Foreign ministry offer declined");
+            return { ok: true };
+        } catch (err) {
+            console.warn("[advisor] could not save the answer about the foreign ministry:", err);
+            return { ok: false, error: err?.message || String(err) };
+        } finally {
+            sideEffectPendingRef.current -= 1;
+            if (!sideEffectPendingRef.current) setSideEffectsBusy(false);
+        }
+    }, [updateMessages]);
+
     if (!hasOpened) return null;
 
     return (
@@ -2038,6 +2167,7 @@ const AdvisorPanel = ({ isAdvisorOpen, mapRef, onClose, width, onResize, onResiz
         onCancelAction={handleCancelAction}
         onExecuteInstitutionDraft={handleExecuteInstitutionDraft}
         onPlaceDeployment={handlePlaceDeployment}
+        onForeignDesk={handleForeignDesk}
         messagesEndRef={messagesEndRef}
         containerRef={messagesContainerRef}
         onScroll={handleMessagesScroll}

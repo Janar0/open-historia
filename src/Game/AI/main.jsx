@@ -144,6 +144,7 @@ import { describeWorldLedgersForAdvisor, polityEntry } from "./advisorLedgers.js
 import { loadStatSheetDefinition } from "../../runtime/statsSheet.js";
 import { renderReminders } from "../../runtime/gmChanges.js";
 import { describeGoalForAdvisor, playerGoalOf } from "../../runtime/playerGoal.js";
+import { activeForeignDesk, describeForeignDeskForAdvisor, describeForeignDeskOfferForAdvisor, foreignDeskOfferDue } from "../../runtime/foreignDesk.js";
 import { describeCharacterForAdvisor, describeCharacterForLeader, playerCharacterOf } from "../../runtime/playerCharacter.js";
 import { describeReportsForPrompt, normalizeReports } from "../../runtime/reports.js";
 import { describeDocumentsForAdvisor } from "../../runtime/reportDelivery.js";
@@ -3809,6 +3810,15 @@ async function buildAdvisorSystemPrompt({ recipient = null } = {}) {
         // government (runtime/playerCharacter.js). Before the goal, which it frames.
         describeCharacterForAdvisor(playerCharacterOf(worldData, gameData?.country), gameData?.country),
         describeGoalForAdvisor(playerGoalOf(worldData, gameData?.country)),
+        // The foreign ministry (runtime/foreignDesk.js): that it is in charge, or,
+        // when the player has been sending the advisor's suggestions on as orders
+        // with letters waiting, the instruction to offer it once, with a drafted
+        // line in a fenced block the panel draws as a card. The chief advisor's
+        // alone to offer.
+        describeForeignDeskForAdvisor(activeForeignDesk(worldData, gameData?.country)),
+        !recipient && foreignDeskOfferDue({ world: worldData, player: gameData?.country, actions: actionData, chats: chatData, round: Number(gameData?.round) || 0 })
+            ? describeForeignDeskOfferForAdvisor()
+            : "",
         describeWorldLedgersForAdvisor(worldData, chatData, gameData?.country || ""),
         // The Game Master's standing reminders (runtime/gmChanges.js): what is
         // true now, whatever the record says. Empty — and so absent — without any.

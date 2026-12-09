@@ -35,6 +35,7 @@ import { normalizeFiledEvents } from "./filedEvents.js";
 import { applyReportOps, normalizeReportOp, normalizeReports } from "./reports.js";
 import { normalizeGmChanges, normalizeReminders } from "./gmChanges.js";
 import { normalizePlayerGoals } from "./playerGoal.js";
+import { normalizeForeignDesks } from "./foreignDesk.js";
 import { normalizePlayerCharacters } from "./playerCharacter.js";
 import { holdUnmetCompletion, mergeProjectNeeds, needsAllowCompletion, normalizeProjectNeeds, progressWithinNeeds } from "./projectNeeds.js";
 import { normalizeInteractiveOffer } from "./interactiveOffer.js";
@@ -142,6 +143,10 @@ export const WORLD_DEFAULTS = {
   // polity name -> { text, round, date }. Told to the advisor, the time skip and
   // the suggestions, never to a foreign leader. See playerGoal.js.
   playerGoals: {},
+  // Who handles the player's routine foreign business: polity name -> { active,
+  // line, since, declined, offered }. Set from the advisor's offer, taken back in
+  // the Actions panel, told to the time skip and the advisor. See foreignDesk.js.
+  foreignDesk: {},
   // Whom the player plays when they play one person rather than a government:
   // polity name -> { name, standing, answersTo, about }. Told to the time skip,
   // the advisor and the leaders they write to. See playerCharacter.js.
@@ -4567,6 +4572,7 @@ export const normalizeWorldState = (world) => {
     gmChanges: normalizeGmChanges(nextWorld.gmChanges),
     simulationReminders: normalizeReminders(nextWorld.simulationReminders),
     playerGoals: normalizePlayerGoals(nextWorld.playerGoals),
+    foreignDesk: normalizeForeignDesks(nextWorld.foreignDesk),
     playerCharacters: normalizePlayerCharacters(nextWorld.playerCharacters),
     labelFont: normalizeOptionalString(nextWorld.labelFont),
     labelHaloColor: normalizeOptionalString(nextWorld.labelHaloColor),
@@ -5403,7 +5409,7 @@ export const readGameStateBundle = async ({ force = false } = {}) => {
 // The world as seen keeps today's.
 // Who the player plays (playerCharacter.js) is no turn's either: undoing a
 // skip does not undo who they are.
-const STATE_OUTSIDE_THE_TURN = ["simulationReminders", "gmChanges", "spySeal", "chatKnowledgeCursors", "playerGoals", "playerCharacters"];
+const STATE_OUTSIDE_THE_TURN = ["simulationReminders", "gmChanges", "spySeal", "chatKnowledgeCursors", "playerGoals", "foreignDesk", "playerCharacters"];
 
 // The campaign as the player has been shown it (runtime/unseenEvents.js). While
 // a skip is being revealed the save already holds all of it, and whatever

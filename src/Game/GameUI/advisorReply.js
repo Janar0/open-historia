@@ -1,6 +1,6 @@
 // One advisor reply, taken apart: the prose the bubble shows, and every
 // machine-readable fence in it (chart, actions, senddraft, institutiondraft,
-// deploy, projects) turned into what the panel draws.
+// deploy, foreigndesk, projects) turned into what the panel draws.
 //
 // Lifted out of advisor.jsx so it can be tested, like the helpers it calls:
 // every import here is import-free, so its tests run in a bare checkout.
@@ -10,6 +10,7 @@
 // kept on the message: what the advisor offered and the panel did not draw, told
 // to it before the next question (advisorBlocks.js describeReplyProblems).
 import { extractFencedJson, filterAdvisorDeployments, validateChartConfig } from "./advisorBlocks.js";
+import { normalizeForeignDeskLine } from "../../runtime/foreignDesk.js";
 import { buildMessageDrafts } from "./advisorDrafts.js";
 import { buildInstitutionDrafts } from "./advisorInstitutionDrafts.js";
 
@@ -70,7 +71,11 @@ export const parseAdvisorReply = (rawText, { allowedUnitTypes = null, streaming 
   const { rest: afterDrafts, json: draftsRaw, reason: draftsReason } = extractFencedJson(afterActions, "senddraft", { streaming });
   const { rest: afterInstitutionDrafts, json: institutionDraftsRaw, reason: institutionDraftsReason } = extractFencedJson(afterDrafts, "institutiondraft", { streaming });
   const { rest: afterDeploy, json: deployRaw, reason: deployReason } = extractFencedJson(afterInstitutionDrafts, "deploy", { streaming });
-  const { rest, json: projectsRaw, truncated: projectsTruncated } = extractFencedJson(afterDeploy, "projects", { salvageTruncated: true, streaming });
+  // The foreign ministry's offer (runtime/foreignDesk.js): one object with the
+  // drafted line, drawn as a card the leader can edit and accept.
+  const { rest: afterDesk, json: deskRaw } = extractFencedJson(afterDeploy, "foreigndesk", { streaming });
+  const { rest, json: projectsRaw, truncated: projectsTruncated } = extractFencedJson(afterDesk, "projects", { salvageTruncated: true, streaming });
+  const deskLine = deskRaw && typeof deskRaw === "object" && !Array.isArray(deskRaw) ? normalizeForeignDeskLine(deskRaw.line) : "";
 
   const draftProblems = blockProblems(draftsRaw, draftsReason);
   const messageDrafts = Array.isArray(draftsRaw) ? buildMessageDrafts(draftsRaw, afterActions, draftProblems) : null;
@@ -89,6 +94,7 @@ export const parseAdvisorReply = (rawText, { allowedUnitTypes = null, streaming 
     messageDrafts,
     institutionDrafts: institutionDrafts.length ? institutionDrafts : null,
     deployments: deployments.length ? deployments : null,
+    foreignDeskOffer: deskLine ? { line: deskLine } : null,
     projectsProposal: Array.isArray(projectsRaw) ? projectsRaw : null,
     projectsTruncated,
     draftProblems,

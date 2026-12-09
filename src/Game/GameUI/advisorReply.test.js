@@ -206,6 +206,29 @@ test("a reply's fences are stripped and each becomes what the panel draws", () =
   assert.match(parsed.deployProblems[0], /1st Air Wing/);
 });
 
+test("the foreign ministry's offer is hidden from the text and returned as its line", () => {
+  const reply = ["I would put the ministry on routine business.", "", fence("foreigndesk", '{"line": "  Neutrality, loans against security.  "}')].join("\n");
+  const parsed = parseAdvisorReply(reply);
+  assert.equal(parsed.text, "I would put the ministry on routine business.");
+  assert.deepEqual(parsed.foreignDeskOffer, { line: "Neutrality, loans against security." });
+  assert.equal(parseAdvisorReply("No offer here.").foreignDeskOffer, null);
+  // Not valid, not an object, or with no line: no card, and the fence is still hidden.
+  for (const body of ["not json", "[1,2]", '{"line": ""}', '{"line": 7}', '{}']) {
+    const bad = parseAdvisorReply(["Words.", fence("foreigndesk", body)].join("\n"));
+    assert.equal(bad.foreignDeskOffer, null, body);
+    assert.equal(bad.text, "Words.", body);
+  }
+  // A reply still arriving hides the open fence and offers nothing yet.
+  const streaming = parseAdvisorReply('Words.\n```foreigndesk\n{"line": "Neutr', { streaming: true });
+  assert.equal(streaming.text, "Words.");
+  assert.equal(streaming.foreignDeskOffer, null);
+  // Beside the other fences, which still come out whole.
+  const mixed = parseAdvisorReply(["Both.", fence("foreigndesk", '{"line":"Stay out."}'), fence("projects", '[{"op":"create","name":"Dam"}]')].join("\n"));
+  assert.equal(mixed.foreignDeskOffer.line, "Stay out.");
+  assert.ok(!mixed.text.includes("```"));
+  assert.equal(mixed.projectsProposal.length, 1);
+});
+
 test("separate Action fences are all hidden and returned in stable review order", () => {
   const reply = [
     "### Proposed Actions",

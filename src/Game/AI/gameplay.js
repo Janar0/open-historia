@@ -529,6 +529,7 @@ import {
 import { resolveInstitutionRecord } from "../../runtime/institutions.js";
 import { buildOpenInstitutionalMandatesBlock, consumeEventInstitutionMandates } from "../../runtime/institutionalAuthority.js";
 import { gmChangesForRound, normalizeReminders, recordGmChange, renderGmChangeNarration, renderReminders } from "../../runtime/gmChanges.js";
+import { activeForeignDesk, describeForeignDeskForSimulation, personalPowers } from "../../runtime/foreignDesk.js";
 import { describeGoalForSimulation, describeGoalForSuggestions, playerGoalEntryOf, playerGoalOf, withGoalProgress } from "../../runtime/playerGoal.js";
 import { createSkipPhases, describeReviewJobs, formatSkipPhases } from "./skipPhases.js";
 import { createStreamedEventReader } from "./streamedEvents.js";
@@ -3208,6 +3209,10 @@ ${brief}`);
   // orders (playerFocus.js): each order's id is what an event cites in actionIds.
   const goal = await playerGoalBlock(normalizeString(variables?.playerPolity));
   if (goal) blocks.push(goal);
+  // And, while the player has put the foreign ministry in charge, how routine
+  // foreign business is to be written (runtime/foreignDesk.js).
+  const ministry = await foreignDeskBlock(normalizeString(variables?.playerPolity));
+  if (ministry) blocks.push(ministry);
   const focusDirective = normalizeString(variables?.playerFocusDirective);
   if (focusDirective) blocks.push(focusDirective);
 
@@ -3877,6 +3882,20 @@ const playerGoalBlock = async (playerPolity) => {
   ]);
   const player = playerPolity || normalizeString(game?.country);
   return describeGoalForSimulation(playerGoalOf(raw, player), player);
+};
+
+// The foreign ministry's block, while it is in charge: the line, and the powers
+// the player writes to themselves (read from the chats as they are, which the
+// ministry does not answer for).
+const foreignDeskBlock = async (playerPolity) => {
+  const [raw, chats, game] = await Promise.all([
+    readJson(JSON_URLS.world, { defaultValue: {}, clone: false }).catch(() => null),
+    readJson(JSON_URLS.chat, { defaultValue: [], clone: false }).catch(() => []),
+    playerPolity ? null : readJson(JSON_URLS.game, { defaultValue: {}, clone: false }).catch(() => null),
+  ]);
+  const player = playerPolity || normalizeString(game?.country);
+  const entry = activeForeignDesk(raw, player);
+  return entry ? describeForeignDeskForSimulation(entry, player, { personally: personalPowers(chats) }) : "";
 };
 
 const runJsonTask = async (taskKey, {
@@ -9022,11 +9041,13 @@ export const rollBackToSnapshot = async (index = 0) => {
     const s = cloneValue(snap.state ?? {}) ?? {};
     // The player's standing goal is theirs, not the turn's (runtime/playerGoal.js):
     // one set or changed after the snapshot — during the reveal, say, before an
-    // Intervene — stays.
+    // Intervene — stays. So is who handles their foreign business
+    // (runtime/foreignDesk.js).
     const liveWorld = await readJson(JSON_URLS.world, { defaultValue: {}, force: true }).catch(() => null);
-    const worldToRestore = liveWorld && typeof liveWorld === "object" && liveWorld.playerGoals !== undefined
-      ? { ...(s.world ?? {}), playerGoals: liveWorld.playerGoals }
-      : (s.world ?? {});
+    const liveOutside = liveWorld && typeof liveWorld === "object"
+      ? Object.fromEntries(["playerGoals", "foreignDesk"].filter((field) => liveWorld[field] !== undefined).map((field) => [field, liveWorld[field]]))
+      : {};
+    const worldToRestore = { ...(s.world ?? {}), ...liveOutside };
     // Rollback uses the same whole-generation publication seam as a forward
     // turn. A restore must never expose restored history with pre-rollback
     // world/actions if one underlying desktop file replacement is interrupted.
@@ -21423,6 +21444,14 @@ export const maybeSendIdleDiplomacy = async () => {
     featureChance: idleDiplomacyChancePerMinute(),
   });
   if (!(pulseChance > 0)) return null;
+  // The foreign ministry answers the other powers' unprompted notes while the
+  // player has it in charge (runtime/foreignDesk.js): none are written to them,
+  // and the pulse's small movement of forces waits with them.
+  const [heldWorld, heldGame] = await Promise.all([
+    readJson(JSON_URLS.world, { defaultValue: {}, clone: false }).catch(() => null),
+    readJson(JSON_URLS.game, { defaultValue: {}, clone: false }).catch(() => null),
+  ]);
+  if (activeForeignDesk(heldWorld, normalizeString(heldGame?.country))) return null;
   const roll = Math.random();
   if (roll >= pulseChance) return null;
   if (await revealInProgress()) return null;

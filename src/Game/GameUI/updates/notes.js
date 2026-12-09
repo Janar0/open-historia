@@ -54,6 +54,24 @@ import { RELEASES } from "./notesReleases.js";
 // make UPDATES, newest first by date.
 const NEW_UPDATES = [
   {
+    // The foreign ministry (runtime/foreignDesk.js): offered by the advisor (GameUI/advisor.jsx),
+    // told to the time skip (AI/gameplay.js) and taken back in the Actions panel (GameUI/actions.jsx).
+    id: "2026-12-foreign-ministry",
+    kind: "minor",
+    date: "2026-12-09",
+    banners: [
+      {
+        title: "A foreign ministry for the routine",
+        items: [
+          "If you send your advisor's suggestions on as orders while letters from other powers pile up, the advisor now offers to put the foreign ministry in charge of routine foreign business.",
+          "You can edit the line it follows on the card, or say Not now. The ministry then answers requests, probes and notes in a line of the news, and countries stop writing to you about small things.",
+          "Anything that binds your country still comes to you: an ultimatum, a treaty, a cession, a declaration of war, a request that needs your own word.",
+          "You can write to any power yourself at any time. Take the ministry back with one button in the Actions panel.",
+        ],
+      },
+    ],
+  },
+  {
     // Play style (AI/playStyle.js, Settings → AI), folded world events (GameUI/time.jsx) and
     // Rostra written when it is opened (GameUI/rostraRefresh.jsx), so a time skip is shorter.
     id: "2026-12-play-style",

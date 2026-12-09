@@ -50,6 +50,7 @@ const finished = {
   reports: [letter("report-1", { interceptedBy: ["Borduria"] }), letter("report-2", { sourceEventId: "e2" })],
   simulationReminders: [{ id: "new", text: "Borduria will not stop here." }],
   playerGoals: [{ id: "goal-1", text: "Hold the south." }],
+  foreignDesk: { Ruritania: { active: true, line: "Stay out of it.", declined: 0, offered: 1 } },
   simulationHistory: [{ fromDate: FROM, toDate: TO, round: 3, eventIds: ["e1", "e2"] }],
 };
 
@@ -80,6 +81,7 @@ test("state outside the turn comes from the finished world", async () => {
 
   assert.deepEqual(seen.world.simulationReminders, finished.simulationReminders);
   assert.deepEqual(seen.world.playerGoals, finished.playerGoals);
+  assert.deepEqual(seen.world.foreignDesk, finished.foreignDesk, "who handles the foreign business is no turn's either");
 });
 
 test("an interception made during the turn survives the rebuild", async () => {

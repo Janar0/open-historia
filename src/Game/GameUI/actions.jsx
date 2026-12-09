@@ -11,12 +11,14 @@ import { assessGoalProgress, generateActionSuggestions, refinePlayerAction } fro
 import { revertUnitOrder } from "../Map/unitsController.js";
 import {
     buildActionDisplayText,
+    mutateWorldState,
     normalizeActionEntry,
     readWorldState,
     writeActionsState,
     writeWorldState,
 } from "../../runtime/gameState.js";
 import { PLAYER_GOAL_MAX_CHARS, playerGoalEntryOf, playerGoalOf, withPlayerGoal } from "../../runtime/playerGoal.js";
+import { activeForeignDesk, withoutForeignDesk } from "../../runtime/foreignDesk.js";
 import { TURN_RUNNING_NOTE, isSimulationBusy } from "../AI/simulationStatus.js";
 import { useTurnRunning } from "./useTurnRunning.js";
 import { formatGameDateReadable } from "../../runtime/gameDates.js";
@@ -653,6 +655,62 @@ const StandingGoal = ({ country, round, gameDate, isOpen, open = true, onToggle 
     );
 };
 
+// The foreign ministry (runtime/foreignDesk.js), while it is in charge: its line,
+// and the way to take the business back. Drawn only then; the advisor's offer is
+// where it is handed over. The player can write to any power at any time either
+// way, which the hint says.
+const ForeignMinistry = ({ country, isOpen }) => {
+    const line = useRuntimeState("world", (world) => activeForeignDesk(world, country)?.line || "", country);
+    const turnRunning = useTurnRunning(isOpen);
+    const [saving, setSaving] = React.useState(false);
+    const [error, setError] = React.useState("");
+
+    if (!country || !line) return null;
+
+    const lockedNote = "A turn is running. The ministry can be taken back once it ends.";
+
+    const takeBack = async () => {
+        if (saving) return;
+        if (isSimulationBusy()) {
+            setError(lockedNote);
+            return;
+        }
+        setSaving(true);
+        setError("");
+        try {
+            await mutateWorldState((world) => withoutForeignDesk(world, country));
+            logDebugEvent("action", "Foreign ministry taken back");
+        } catch (saveError) {
+            console.error("Failed to take back the foreign ministry:", saveError);
+            setError("The ministry could not be taken back. Try again.");
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    return (
+        <div style={{ background: "var(--oh-ui-overlay-card, rgba(255,255,255,0.08))", border: "1px solid var(--oh-ui-line, rgba(255,255,255,0.15))", borderRadius: "10px", display: "flex", flexDirection: "column", flexShrink: 0, gap: "0.35rem", padding: "0.5rem 0.65rem" }}>
+        <div style={{ alignItems: "center", display: "flex", gap: "0.5rem" }}>
+        <span style={{ ...SECTION_TITLE_STYLE, color: "rgba(255,255,255,0.9)", flex: 1 }}>{"\u{1F3DB}\uFE0F Foreign ministry in charge"}</span>
+        <button
+        type="button"
+        className="oh-tap-row"
+        disabled={saving || turnRunning}
+        onClick={() => void takeBack()}
+        title={turnRunning ? lockedNote : "Routine foreign business reaches you again. You can write to any power at any time either way."}
+        style={goalButtonStyle(!saving && !turnRunning)}
+        >
+        Take back
+        </button>
+        </div>
+        <span data-no-translate title={line} style={{ color: "rgba(255,255,255,0.78)", display: "-webkit-box", fontSize: "0.78rem", lineHeight: "1.45", overflow: "hidden", WebkitBoxOrient: "vertical", WebkitLineClamp: 2 }}>
+        {line}
+        </span>
+        {error && <span role="alert" style={{ color: "rgba(253,186,116,0.9)", fontSize: "0.72rem" }}>{error}</span>}
+        </div>
+    );
+};
+
 // The panel's two tabs: the orders for this round, and the Projects &
 // Operations board (projects.jsx), which had a launcher of its own until
 // 2026-11-02: "on beta add the projects menu as a tab in the actions menu" (the
@@ -1179,6 +1237,8 @@ const ActionsPanel = ({ isOpen, onClose, onOpenAdvisor, mapRef, requestedTab = n
         <PlayerCharacterCard country={game.country} isOpen={isOpen} />
 
         <StandingGoal country={game.country} round={game.round} gameDate={game.gameDate} isOpen={isOpen} open={layout.goalOpen} onToggle={() => dispatchLayout({ type: "goal" })} />
+
+        <ForeignMinistry country={game.country} isOpen={isOpen} />
 
         {/* Brainstorm and AI Suggestions side by side, to leave the room to the
             submitted actions (the owner, 2026-10-14). */}
