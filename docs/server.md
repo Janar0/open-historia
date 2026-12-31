@@ -444,6 +444,7 @@ Accounts are identities and roles, not separate libraries: every signed-in playe
 |---|---|
 | `GET /api/auth/status` | Public probe: `{ required, authenticated, accountsRequired, accountAuthenticated, registrationOpen, user }` |
 | `POST /api/auth/register`, `/login`, `/logout`, `/password` | The player's own account |
+| `GET /api/auth/oidc/login`, `/callback` | OpenID Connect sign-in via Quip (`server/oidcAuth.js`) |
 | `GET /api/auth/session` | The signed-in user |
 | `GET/POST /api/auth/admin/users`, `PATCH /api/auth/admin/users/:userId` | Admin only |
 | `GET/PUT /api/auth/admin/ai-settings` | Admin only: the AI profile, keys never returned |
@@ -495,7 +496,9 @@ Every store imports this one constant, so a single env var relocates **all** wri
 | `OH_ALLOW_REMOTE_RELAY` | unset | `=1` lets devices other than this computer use `/api/ai/relay`. Overrides and locks the Settings switch (`relayForLan` in `network-settings.json`) |
 | `OH_ALLOWED_HOSTS` | unset | Comma-separated host names the server also answers to, beyond IP addresses, `localhost` and this computer's name (a name behind a reverse proxy, a LAN DNS name); `*` turns the Host guard off |
 | `OH_SHARED_API_KEY_FILE` / `OH_SHARED_API_KEY` | unset | The shared key every `/api/*` call must carry (at least 16 characters; set one, not both). See [Shared servers](#shared-servers-the-key-accounts-and-the-servers-ai-profile) |
-| `OH_REQUIRE_AUTH` | unset | `=1` refuses to start without a shared key. The Docker image sets it |
+| `OH_REQUIRE_AUTH` | unset | `=1` refuses to start without a shared key or OIDC. The Docker image sets it |
+| `OH_OIDC_ISSUER`, `OH_OIDC_CLIENT_SECRET` / `OH_OIDC_CLIENT_SECRET_FILE` | unset | OpenID Connect sign-in via Quip (`server/oidcAuth.js`); replaces local accounts and satisfies `OH_REQUIRE_AUTH=1` without a shared key |
+| `OH_OIDC_INTERNAL_ISSUER`, `OH_OIDC_CLIENT_ID`, `OH_PUBLIC_URL`, `OH_OIDC_PROVIDER_NAME` | issuer / `open-historia` / request host / `Quip` | Optional OIDC overrides (use `OH_OIDC_INTERNAL_ISSUER` inside Docker for server-to-server `/token` and `/jwks` calls) |
 | `OH_USER_AUTH` | unset | `=1` requires a player account after the key (`server/userAuth.js`) |
 | `OH_REGISTRATION_OPEN` | on | `=0` leaves adding accounts to admins once the first one exists |
 | `OH_SECURE_COOKIES` | unset | `=1` marks the session and access cookies `Secure` (behind HTTPS) |

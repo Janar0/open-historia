@@ -5,6 +5,7 @@ import fs from "fs";
 import path from "path";
 import { AUTH_REQUIRED } from "./auth.js";
 import { DATA_DIR } from "./dataDir.js";
+import { OIDC_ENABLED, OIDC_PROVIDER_NAME } from "./oidcAuth.js";
 
 const USERS_FILE_NAME = "users.json";
 const SESSION_COOKIE = "oh_session";
@@ -41,7 +42,8 @@ const readSecret = (valueName, fileName) => {
   }
 };
 
-export const USER_AUTH_REQUIRED = parseBoolean(process.env.OH_USER_AUTH, false);
+export const LOCAL_USER_AUTH_ENABLED = !OIDC_ENABLED && parseBoolean(process.env.OH_USER_AUTH, false);
+export const USER_AUTH_REQUIRED = LOCAL_USER_AUTH_ENABLED || OIDC_ENABLED;
 export const REGISTRATION_OPEN = parseBoolean(process.env.OH_REGISTRATION_OPEN, true);
 export const SECURE_COOKIES = parseBoolean(process.env.OH_SECURE_COOKIES, false);
 export const BOOTSTRAP_ADMIN_USERNAME = String(process.env.OH_ADMIN_USERNAME || "admin").trim() || "admin";
@@ -105,6 +107,7 @@ const publicUser = (user) => {
     enabled: user.enabled !== false,
     id: user.id,
     lastLoginAt: user.lastLoginAt ?? null,
+    provider: user.provider === "oidc" ? "oidc" : "local",
     role: user.role === "admin" ? "admin" : "player",
     updatedAt: user.updatedAt,
     username: user.username,
@@ -299,6 +302,7 @@ export const createUserStore = (dataDir = DATA_DIR) => createFileStore(path.reso
 const store = createUserStore();
 
 const sessions = new Map();
+const externalUsers = new Map();
 const loginFailures = new Map();
 
 const sessionKey = (token) => crypto.createHash("sha256").update(token).digest("hex");
@@ -355,6 +359,19 @@ const createSession = (user) => {
   return token;
 };
 
+export const createExternalSession = (user) => {
+  const normalized = publicUser({ ...user, provider: "oidc" });
+  const token = crypto.randomBytes(32).toString("base64url");
+  sessions.set(sessionKey(token), { expiresAt: Date.now() + SESSION_TTL_MS, user: normalized });
+  externalUsers.set(normalized.id, normalized);
+  return token;
+};
+
+export const logoutSession = (req) => {
+  const token = parseCookies(req?.headers?.cookie)[SESSION_COOKIE];
+  if (token) sessions.delete(sessionKey(token));
+};
+
 const getSessionUser = (req) => {
   const token = parseCookies(req?.headers?.cookie)[SESSION_COOKIE];
   if (!token) return null;
@@ -365,6 +382,7 @@ const getSessionUser = (req) => {
     sessions.delete(key);
     return null;
   }
+  if (session.user) return session.user;
   const user = store.getById(session.userId);
   if (!user || user.enabled === false) {
     sessions.delete(key);
@@ -390,17 +408,20 @@ export const clearSessionCookie = (res) => {
   res.append("Set-Cookie", `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`);
 };
 
-export const ensureUserStore = () => store.ensureBootstrapAdmin();
+export const ensureUserStore = () => (LOCAL_USER_AUTH_ENABLED ? store.ensureBootstrapAdmin() : null);
 
 export const getUserAuthStatus = (req) => {
   const apiAccessGranted = !AUTH_REQUIRED || Boolean(req?.apiKeyAuthenticated);
   const user = USER_AUTH_REQUIRED && apiAccessGranted ? getSessionUser(req) : null;
-  const users = USER_AUTH_REQUIRED ? store.readState().users : [];
+  const users = LOCAL_USER_AUTH_ENABLED ? store.readState().users : [];
   return {
     accountAuthenticated: Boolean(user),
     accountsRequired: USER_AUTH_REQUIRED,
     authenticated: Boolean(req?.apiKeyAuthenticated),
-    registrationOpen: USER_AUTH_REQUIRED && (REGISTRATION_OPEN || users.length === 0),
+    localAccountsEnabled: LOCAL_USER_AUTH_ENABLED,
+    oidcEnabled: OIDC_ENABLED,
+    oidcProviderName: OIDC_PROVIDER_NAME,
+    registrationOpen: LOCAL_USER_AUTH_ENABLED && (REGISTRATION_OPEN || users.length === 0),
     required: AUTH_REQUIRED,
     user: publicUser(user),
   };
@@ -436,7 +457,9 @@ export const changeOwnPassword = (userId, currentPassword, newPassword) => {
   return changed;
 };
 
-export const listUsers = () => store.list();
+export const listUsers = () => (OIDC_ENABLED && !LOCAL_USER_AUTH_ENABLED
+  ? [...externalUsers.values()]
+  : store.list());
 
 export const createManagedUser = (payload) => store.create(payload);
 
@@ -449,7 +472,8 @@ export const updateManagedUser = (userId, updates) => {
 export const requireUserAuth = (req, res, next) => {
   if (!USER_AUTH_REQUIRED || !req.path.startsWith("/api/")) return next();
   if (req.path === "/api/auth/status" || req.path === "/api/auth/login" ||
-      req.path === "/api/auth/register" || req.path === "/api/auth/logout") {
+      req.path === "/api/auth/register" || req.path === "/api/auth/logout" ||
+      req.path === "/api/auth/oidc/login" || req.path === "/api/auth/oidc/callback") {
     return next();
   }
   const user = getSessionUser(req);

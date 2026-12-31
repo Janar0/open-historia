@@ -10,10 +10,18 @@ services:
       PORT: "3000"
       OH_HOST: 0.0.0.0
       OH_DATA_DIR: /data
-      OH_SHARED_API_KEY_FILE: /run/secrets/open_historia_api_key
+      OH_SHARED_API_KEY_FILE: ${OPEN_HISTORIA_KEY_SECRET_PATH:-/run/secrets/open_historia_api_key}
       OH_USER_AUTH: ${OPEN_HISTORIA_USER_AUTH:-1}
       OH_REGISTRATION_OPEN: ${OPEN_HISTORIA_REGISTRATION_OPEN:-1}
       OH_SECURE_COOKIES: ${OPEN_HISTORIA_SECURE_COOKIES:-0}
+      # Optional Quip OIDC sign-in (when set, replaces local accounts; clear
+      # OPEN_HISTORIA_KEY_SECRET_PATH="" and remove the secret mount to drop the shared key too).
+      OH_OIDC_ISSUER: ${OPEN_HISTORIA_OIDC_ISSUER:-}
+      OH_OIDC_INTERNAL_ISSUER: ${OPEN_HISTORIA_OIDC_INTERNAL_ISSUER:-}
+      OH_OIDC_CLIENT_ID: ${OPEN_HISTORIA_OIDC_CLIENT_ID:-open-historia}
+      OH_OIDC_CLIENT_SECRET: ${OPEN_HISTORIA_OIDC_CLIENT_SECRET:-}
+      OH_PUBLIC_URL: ${OPEN_HISTORIA_PUBLIC_URL:-}
+      OH_OIDC_PROVIDER_NAME: ${OPEN_HISTORIA_OIDC_PROVIDER_NAME:-Quip}
       # Names this server is opened by, comma-separated (a domain behind a
       # reverse proxy). IP addresses and localhost always work.
       OH_ALLOWED_HOSTS: ${OPEN_HISTORIA_ALLOWED_HOSTS:-}

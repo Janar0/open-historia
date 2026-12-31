@@ -216,6 +216,38 @@ const accountRequest = async (pathname, { body, method = "GET" } = {}) => {
   return readJsonResponse(response);
 };
 
+const showOidcGate = ({ providerName = "Quip", authError = "" } = {}) => new Promise(() => {
+  const style = document.createElement("style");
+  style.dataset.openHistoriaAuth = "oidc";
+  style.textContent = accountGateStyle;
+  document.head.appendChild(style);
+
+  const shell = make("main", null, "oh-auth-gate");
+  shell.setAttribute("aria-label", `Open Historia ${providerName} sign in`);
+  const card = make("section", null, "oh-auth-card");
+  const title = make("h1", "Вход в Open Historia");
+  const intro = make("p", `Войдите через учётную запись ${providerName}, чтобы открыть этот сервер.`);
+  const form = document.createElement("form");
+  const button = make("button", `Войти через ${providerName}`);
+  button.type = "submit";
+  const error = make("div", authError || "", "oh-auth-error");
+  error.setAttribute("role", "alert");
+  const hint = make("p", `Отдельный пароль для Open Historia не нужен — права и учётная запись берутся из ${providerName}.`, "oh-user-hint");
+
+  form.append(button, error);
+  card.append(title, intro, form, hint);
+  shell.append(card);
+  document.body.append(shell);
+  button.focus();
+
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    button.disabled = true;
+    error.textContent = `Переход в ${providerName}…`;
+    window.location.assign("/api/auth/oidc/login");
+  });
+});
+
 const showAccountGate = ({ registrationOpen = false } = {}) => new Promise((resolve) => {
   const style = document.createElement("style");
   style.dataset.openHistoriaAuth = "account";
@@ -585,57 +617,65 @@ export const installUserAccountWidget = (user) => {
     root.style.display = "none";
     panel.style.display = "none";
   });
+  const isOidcUser = user.provider === "oidc";
   panelHeader.append(panelTitle, closePanelButton);
   panel.append(
     panelHeader,
     make("p", `${user.username} · ${user.role === "admin" ? "администратор" : "игрок"}`),
-    passwordTitle,
-    currentPassword,
-    newPassword,
-    changePasswordButton,
-    message,
   );
+  if (!isOidcUser) {
+    panel.append(
+      passwordTitle,
+      currentPassword,
+      newPassword,
+      changePasswordButton,
+    );
+  }
+  panel.append(message);
 
   if (user.role === "admin") {
-    const adminTitle = make("h4", "Пользователи");
-    const createForm = document.createElement("form");
-    const createUsername = document.createElement("input");
-    createUsername.placeholder = "Новый логин";
-    createUsername.required = true;
-    const createPassword = document.createElement("input");
-    createPassword.type = "password";
-    createPassword.placeholder = "Пароль (от 6 символов)";
-    createPassword.required = true;
-    const createRole = document.createElement("select");
-    createRole.append(new Option("игрок", "player"), new Option("админ", "admin"));
-    const createButton = make("button", "Добавить пользователя");
-    createButton.type = "submit";
-    const users = make("div");
-    createForm.append(createUsername, createPassword, createRole, createButton);
-    createForm.addEventListener("submit", async (event) => {
-      event.preventDefault();
-      createButton.disabled = true;
-      try {
-        await accountRequest("/api/auth/admin/users", {
-          body: { password: createPassword.value, role: createRole.value, username: createUsername.value },
-          method: "POST",
-        });
-        createUsername.value = "";
-        createPassword.value = "";
-        message.className = "oh-user-msg oh-user-success";
-        message.textContent = "Пользователь добавлен.";
-        await renderAdminUsers(users, message);
-      } catch (error) {
-        message.className = "oh-user-msg";
-        message.textContent = error.message;
-      } finally {
-        createButton.disabled = false;
-      }
-    });
+    if (!isOidcUser) {
+      const adminTitle = make("h4", "Пользователи");
+      const createForm = document.createElement("form");
+      const createUsername = document.createElement("input");
+      createUsername.placeholder = "Новый логин";
+      createUsername.required = true;
+      const createPassword = document.createElement("input");
+      createPassword.type = "password";
+      createPassword.placeholder = "Пароль (от 6 символов)";
+      createPassword.required = true;
+      const createRole = document.createElement("select");
+      createRole.append(new Option("игрок", "player"), new Option("админ", "admin"));
+      const createButton = make("button", "Добавить пользователя");
+      createButton.type = "submit";
+      const users = make("div");
+      createForm.append(createUsername, createPassword, createRole, createButton);
+      createForm.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        createButton.disabled = true;
+        try {
+          await accountRequest("/api/auth/admin/users", {
+            body: { password: createPassword.value, role: createRole.value, username: createUsername.value },
+            method: "POST",
+          });
+          createUsername.value = "";
+          createPassword.value = "";
+          message.className = "oh-user-msg oh-user-success";
+          message.textContent = "Пользователь добавлен.";
+          await renderAdminUsers(users, message);
+        } catch (error) {
+          message.className = "oh-user-msg";
+          message.textContent = error.message;
+        } finally {
+          createButton.disabled = false;
+        }
+      });
+      panel.append(adminTitle, createForm, users);
+      renderAdminUsers(users, message);
+    }
     const aiTitle = make("h4", "AI для игроков");
     const aiSettings = make("div");
-    panel.append(adminTitle, createForm, users, aiTitle, aiSettings);
-    renderAdminUsers(users, message);
+    panel.append(aiTitle, aiSettings);
     renderAdminAISettings(aiSettings, message);
   }
   panel.append(logout);
@@ -684,6 +724,15 @@ export const initializeServerAuth = async () => {
   }
   if (!response.ok) return;
 
+  const params = new URLSearchParams(window.location.search);
+  const authError = params.get("authError") || "";
+  if (authError) {
+    params.delete("authError");
+    const cleaned = params.toString();
+    const nextUrl = `${window.location.pathname}${cleaned ? `?${cleaned}` : ""}${window.location.hash}`;
+    window.history.replaceState(null, "", nextUrl);
+  }
+
   payload = await response.json().catch(() => ({}));
   if (payload?.required && !payload?.authenticated) {
     await showAccessGate({ invalid: Boolean(readStoredKey()) });
@@ -691,6 +740,10 @@ export const initializeServerAuth = async () => {
     payload = await response.json().catch(() => ({}));
   }
   if (payload?.accountsRequired && !payload?.accountAuthenticated) {
+    if (payload?.oidcEnabled && !payload?.localAccountsEnabled) {
+      await showOidcGate({ authError, providerName: payload.oidcProviderName || "Quip" });
+      return;
+    }
     await showAccountGate({ registrationOpen: payload.registrationOpen !== false });
     response = await window.fetch("/api/auth/status", { cache: "no-store" });
     payload = await response.json().catch(() => ({}));

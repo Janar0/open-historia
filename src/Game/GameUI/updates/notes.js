@@ -54,6 +54,22 @@ import { RELEASES } from "./notesReleases.js";
 // make UPDATES, newest first by date.
 const NEW_UPDATES = [
   {
+    // OpenID Connect sign-in via Quip (server/oidcAuth.js, src/runtime/auth.js).
+    id: "2026-12-quip-sign-in",
+    kind: "minor",
+    date: "2026-12-31",
+    banners: [
+      {
+        title: "Sign in with Quip on shared servers",
+        items: [
+          "A shared server connected to Quip now signs you in with your Quip account in one button, without a separate server key or password.",
+          "Administrators in Quip automatically get access to the server's AI settings for players.",
+          "Your password and account list stay in one place in Quip instead of a second database.",
+        ],
+      },
+    ],
+  },
+  {
     id: "2026-12-one-world-map",
     kind: "minor",
     date: "2026-12-20",

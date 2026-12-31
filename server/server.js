@@ -133,16 +133,20 @@ import {
 import { appendLog, clearLog, readLogSince } from "./logStore.js";
 import { desktopDownloadFor } from "./desktopDownload.js";
 import { AUTH_REQUIRED, apiAuthMiddleware } from "./auth.js";
+import { OIDC_ENABLED, OIDC_PROVIDER_NAME, oidcClient } from "./oidcAuth.js";
 import {
+  LOCAL_USER_AUTH_ENABLED,
   USER_AUTH_REQUIRED,
   changeOwnPassword,
   clearSessionCookie,
+  createExternalSession,
   createManagedUser,
   ensureUserStore,
   getUserAuthStatus,
   getUserFromRequest,
   listUsers,
   loginUser,
+  logoutSession,
   registerUser,
   requireAdmin,
   requireUserAuth,
@@ -222,12 +226,13 @@ const HOST_FROM_ENV = process.env.OH_HOST || "";
 let HOST = HOST_FROM_ENV || (readNetworkSettings().lanAccess ? ALL_INTERFACES_HOST : LOOPBACK_HOST);
 let LAN_ENABLED = isLanHost(HOST);
 // A hosted box (the Docker image sets this) must never come up open: with
-// OH_REQUIRE_AUTH=1 the server refuses to start unless a shared API key is
-// configured (server/auth.js), whatever it is bound to.
-if (process.env.OH_REQUIRE_AUTH === "1" && !AUTH_REQUIRED) {
+// OH_REQUIRE_AUTH=1 the server refuses to start unless either a shared API key
+// (server/auth.js) or OIDC (server/oidcAuth.js) is configured.
+if (process.env.OH_REQUIRE_AUTH === "1" && !AUTH_REQUIRED && !OIDC_ENABLED) {
   throw new Error(
-    "OH_REQUIRE_AUTH=1 but no shared API key is configured. "
-      + "Set OH_SHARED_API_KEY_FILE (recommended) or OH_SHARED_API_KEY first.",
+    "OH_REQUIRE_AUTH=1 but no authentication is configured. "
+      + "Set OH_OIDC_ISSUER + OH_OIDC_CLIENT_SECRET (for Quip SSO) "
+      + "or OH_SHARED_API_KEY_FILE / OH_SHARED_API_KEY first.",
   );
 }
 // What the toggle last asked for. HOST only changes once a rebind has landed,
@@ -444,6 +449,33 @@ app.get("/api/auth/status", (req, res) => {
   res.json(getUserAuthStatus(req));
 });
 
+app.get("/api/auth/oidc/login", (req, res) => {
+  if (!OIDC_ENABLED || !oidcClient) {
+    return sendError(res, 404, "OIDC authentication is not enabled on this server.");
+  }
+  res.setHeader("Cache-Control", "no-store");
+  return res.redirect(302, oidcClient.startLogin(req, res));
+});
+
+app.get("/api/auth/oidc/callback", async (req, res) => {
+  if (!OIDC_ENABLED || !oidcClient) {
+    return sendError(res, 404, "OIDC authentication is not enabled on this server.");
+  }
+  res.setHeader("Cache-Control", "no-store");
+  try {
+    const result = await oidcClient.handleCallback(req, res);
+    if (result.error || !result.user) {
+      const reason = result.error || `Не удалось войти через ${OIDC_PROVIDER_NAME}.`;
+      return res.redirect(302, `/?authError=${encodeURIComponent(reason)}`);
+    }
+    setSessionCookie(res, createExternalSession(result.user));
+    return res.redirect(302, "/");
+  } catch (error) {
+    const reason = error?.message || `Ошибка входа через ${OIDC_PROVIDER_NAME}.`;
+    return res.redirect(302, `/?authError=${encodeURIComponent(reason)}`);
+  }
+});
+
 app.get("/api/ai/settings", (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   res.json(getPublicAISettings(req.user?.id));
@@ -463,7 +495,7 @@ app.put("/api/auth/admin/ai-settings", jsonParser, requireAdmin, (req, res) => {
 });
 
 app.post("/api/auth/register", jsonParser, (req, res) => {
-  if (!USER_AUTH_REQUIRED) return sendError(res, 404, "User accounts are not enabled on this server.");
+  if (!LOCAL_USER_AUTH_ENABLED) return sendError(res, 404, "Local user accounts are not enabled on this server.");
   try {
     const user = registerUser({
       displayName: req.body?.displayName,
@@ -480,7 +512,7 @@ app.post("/api/auth/register", jsonParser, (req, res) => {
 });
 
 app.post("/api/auth/login", jsonParser, (req, res) => {
-  if (!USER_AUTH_REQUIRED) return sendError(res, 404, "User accounts are not enabled on this server.");
+  if (!LOCAL_USER_AUTH_ENABLED) return sendError(res, 404, "Local user accounts are not enabled on this server.");
   const result = loginUser(req, {
     password: req.body?.password,
     username: req.body?.username,
@@ -499,13 +531,14 @@ app.get("/api/auth/session", (req, res) => {
   return res.json({ user });
 });
 
-app.post("/api/auth/logout", (_req, res) => {
+app.post("/api/auth/logout", (req, res) => {
+  logoutSession(req);
   clearSessionCookie(res);
   return res.json({ ok: true });
 });
 
 app.post("/api/auth/password", jsonParser, (req, res) => {
-  if (!USER_AUTH_REQUIRED) return sendError(res, 404, "User accounts are not enabled on this server.");
+  if (!LOCAL_USER_AUTH_ENABLED) return sendError(res, 404, "Local user accounts are not enabled on this server.");
   const user = getUserFromRequest(req);
   if (!user) return sendError(res, 401, "Account login required.");
   try {
@@ -523,6 +556,7 @@ app.get("/api/auth/admin/users", requireAdmin, (_req, res) => {
 });
 
 app.post("/api/auth/admin/users", jsonParser, requireAdmin, (req, res) => {
+  if (!LOCAL_USER_AUTH_ENABLED) return sendError(res, 404, "Users are managed by the external identity provider.");
   try {
     const user = createManagedUser({
       displayName: req.body?.displayName,
@@ -537,6 +571,7 @@ app.post("/api/auth/admin/users", jsonParser, requireAdmin, (req, res) => {
 });
 
 app.patch("/api/auth/admin/users/:userId", jsonParser, requireAdmin, (req, res) => {
+  if (!LOCAL_USER_AUTH_ENABLED) return sendError(res, 404, "Users are managed by the external identity provider.");
   try {
     const user = updateManagedUser(req.params.userId, {
       displayName: req.body?.displayName,
@@ -2501,6 +2536,8 @@ const describeBinding = () => {
   if (LAN_ENABLED) {
     if (AUTH_REQUIRED) {
       console.log(`Reachable from your network on ${HOST}:${PORT}. Shared API-key authentication is on${USER_AUTH_REQUIRED ? ", with accounts" : ""}.`);
+    } else if (OIDC_ENABLED) {
+      console.log(`Reachable from your network on ${HOST}:${PORT}. ${OIDC_PROVIDER_NAME} OIDC authentication is on.`);
     } else {
       console.log(`Reachable from your network on ${HOST}:${PORT}. This API has no password:`);
       console.log("anyone who can reach that address can read, change and delete your games.");
