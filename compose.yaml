@@ -10,7 +10,7 @@ services:
       PORT: "3000"
       OH_HOST: 0.0.0.0
       OH_DATA_DIR: /data
-      OH_SHARED_API_KEY_FILE: ${OPEN_HISTORIA_KEY_SECRET_PATH:-/run/secrets/open_historia_api_key}
+      OH_SHARED_API_KEY_FILE: ${OPEN_HISTORIA_KEY_SECRET_PATH-/run/secrets/open_historia_api_key}
       OH_USER_AUTH: ${OPEN_HISTORIA_USER_AUTH:-1}
       OH_REGISTRATION_OPEN: ${OPEN_HISTORIA_REGISTRATION_OPEN:-1}
       OH_SECURE_COOKIES: ${OPEN_HISTORIA_SECURE_COOKIES:-0}
